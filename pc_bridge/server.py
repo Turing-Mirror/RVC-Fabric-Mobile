@@ -18,9 +18,56 @@ from .engine_dsp import DspVoiceEngine
 
 
 def local_ip() -> str:
+    """默认出口那张网卡的地址。"""
     with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as s:
         s.connect(("223.5.5.5", 80))
         return s.getsockname()[0]
+
+
+# 家用/办公局域网真正会用到的三段。手机要连的一定是其中之一。
+_PRIVATE_PREFIXES = ("192.168.", "10.")
+
+
+def _is_lan(ip: str) -> bool:
+    if ip.startswith(_PRIVATE_PREFIXES):
+        return True
+    # 172.16.0.0/12
+    if ip.startswith("172."):
+        try:
+            second = int(ip.split(".")[1])
+        except (IndexError, ValueError):
+            return False
+        return 16 <= second <= 31
+    return False
+
+
+def lan_addresses() -> list[str]:
+    """本机所有可能被手机连上的 IPv4 地址，按「像局域网」排在前面。
+
+    只报一个地址是不够的。`local_ip()` 拿的是「默认路由那张网卡」，装了
+    VPN、Docker、虚拟机、或者用 USB 网络共享的机器上，那张网卡往往不是手机
+    能连到的那张 —— 实测在一台开着代理的 Mac 上它给出的是 198.18.0.1，
+    属于 benchmark 专用段，手机怎么填都连不上。而用户唯一的线索就是这行字。
+
+    所以把候选全列出来，局域网段的排前面，让用户自己认哪个是他家的网段；
+    默认出口那个单独标一下，作为「先试这个」的提示。
+    """
+    found: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in found and not ip.startswith("127."):
+                found.append(ip)
+    except socket.gaierror:
+        pass
+    try:
+        ip = local_ip()
+        if ip not in found:
+            found.append(ip)
+    except OSError:
+        pass
+    found.sort(key=lambda x: (not _is_lan(x), x))
+    return found
 
 
 class AudioRing:
@@ -265,9 +312,22 @@ class BridgeServer:
             th.start()
         async with websockets.serve(self.ws_handler, "0.0.0.0", self.control_port):
             st = asyncio.create_task(self.status_task())
+            try:
+                default_ip = local_ip()
+            except OSError:
+                default_ip = ""
+            addrs = lan_addresses()
             print("=" * 56)
             print(f"RVC Fabric Mobile 桥接服务 v{__version__}")
-            print(f"本机地址：{local_ip()}")
+            if not addrs:
+                print("本机地址：查不到（请手动确认这台电脑的局域网 IP）")
+            elif len(addrs) == 1:
+                print(f"本机地址：{addrs[0]}")
+            else:
+                print("本机地址（多张网卡，填手机和电脑在同一网段的那个）：")
+                for ip in addrs:
+                    mark = "  ← 默认出口" if ip == default_ip else ""
+                    print(f"    {ip}{mark}")
             print(f"控制端口：{self.control_port}（WebSocket）")
             print(f"数据端口：{self.data_port}（UDP）")
             print(f"配对码：{self.token}")

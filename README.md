@@ -39,11 +39,13 @@ docs/SHIZUKU.md     虚拟麦克风技术方案
 ## 运行 PC 端
 
 ```bash
-pip install numpy websockets soundfile
+pip install -r requirements.txt
 python -m pc_bridge.server --token TEST1234
 ```
 
-启动后窗口显示本机地址与配对码。
+启动后窗口显示本机地址与配对码。机器上有多张网卡（VPN、Docker、虚拟机、
+USB 网络共享）时会把候选地址全列出来并标出默认出口 —— 填手机和电脑在同一
+网段的那个。
 
 ## 本机链路自检（无需手机）
 
@@ -52,6 +54,8 @@ python tests/simulate_phone.py --token TEST1234 --voice loli --duration 4
 ```
 
 预期输出：丢帧率 0%，输入/输出主频差约 +7 半音，判定"通过"。转换结果保存在 `tests/out/converted.wav` 可试听。
+
+想拿一段真实录音当输入（而不是内置扫频音）时加 `--wav <路径>`，那条路径需要额外装 `soundfile`。
 
 ## 构建 Android 端
 

@@ -44,6 +44,25 @@ def load_wav(path: str, sr: int) -> np.ndarray:
     return (mono / peak * 0.5).astype(np.float32)
 
 
+def write_wav(path, x: np.ndarray, sr: int) -> None:
+    """写一份单声道 16bit wav。
+
+    用标准库的 wave，不用 soundfile。自检跑到最后一步才因为「没装
+    soundfile」抛一个 ModuleNotFoundError，是把一次几分钟的链路验证白费掉
+    —— 而这一步做的事只是把一段单声道 PCM 落盘，标准库本来就会。
+    soundfile 现在只有 --wav 那条可选路径（读任意格式的输入）才需要。
+    """
+    import wave
+
+    pcm = np.clip(x, -1.0, 1.0)
+    pcm = (pcm * 32767.0).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+
+
 def dominant_freq(x: np.ndarray, sr: int) -> float:
     seg = x[-sr:]
     spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
@@ -157,9 +176,7 @@ async def main_async(argv=None) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     audio = result["audio_out"]
     if len(audio) > config.SAMPLE_RATE:
-        import soundfile as sf
-
-        sf.write(out_path, audio, config.SAMPLE_RATE)
+        write_wav(out_path, audio, config.SAMPLE_RATE)
 
         src = make_tone(a.duration + 0.5, config.SAMPLE_RATE)
         f_in = dominant_freq(src, config.SAMPLE_RATE)

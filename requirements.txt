@@ -1,0 +1,10 @@
+# PC 端桥接服务与链路自检所需。
+#
+# 分两档：上面两个是跑起来就必须有的，下面那个只有 `simulate_phone.py --wav`
+# （拿一个真实音频文件当输入）才用得到 —— 自检默认用合成扫频音，落盘走标准
+# 库的 wave，不需要它。
+numpy>=1.24
+websockets>=12.0
+
+# 可选：仅 tests/simulate_phone.py --wav 需要
+# soundfile>=0.12
