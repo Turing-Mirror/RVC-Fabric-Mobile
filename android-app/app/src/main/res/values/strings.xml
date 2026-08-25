@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RVC Fabric Mobile</string>
+
+    <string name="connection_title">连接电脑</string>
+    <string name="server_address_label">电脑地址</string>
+    <string name="server_address_hint">例如 192.168.1.100</string>
+    <string name="pairing_code_label">配对码</string>
+    <string name="pairing_code_hint">显示在电脑端服务窗口</string>
+    <string name="action_connect">连接</string>
+    <string name="action_disconnect">断开连接</string>
+    <string name="action_start">开启变声</string>
+    <string name="action_stop">停止变声</string>
+
+    <string name="state_idle">未连接</string>
+    <string name="state_connecting">正在连接…</string>
+    <string name="state_connected">已连接，等待开始</string>
+    <string name="state_running">变声运行中</string>
+
+    <string name="voice_title">音色</string>
+    <string name="latency_title">链路延迟</string>
+    <string name="status_underrun">处理负载较高，可能出现短暂停顿</string>
+
+    <string name="error_connect_failed">无法连接到电脑。请确认电脑端服务已启动，且手机与电脑处于同一网络。</string>
+    <string name="error_pairing_code">配对码不正确。请核对电脑端窗口中显示的配对码。</string>
+    <string name="error_disconnected">连接已断开。请检查网络后重新连接。</string>
+    <string name="error_permission_microphone">需要麦克风权限才能采集声音，请在系统设置中允许。</string>
+
+    <string name="shizuku_title">虚拟麦克风（实验功能）</string>
+    <string name="shizuku_description">启用后，其他应用可将本应用的音频识别为麦克风输入。此功能依赖 Shizuku，首次使用需完成授权向导。</string>
+    <string name="shizuku_action_setup">前往设置向导</string>
+
+    <!-- 以下场景允许适度轻松：关注引导与遥测授权 -->
+    <string name="telemetry_request">帮我们做得更好：仅上传匿名统计与崩溃报告，绝不包含您的语音内容。愿意的话就加入吧！</string>
+    <string name="telemetry_accept">加入</string>
+    <string name="telemetry_decline">暂不</string>
+    <string name="follow_request">如果觉得好用，欢迎关注我们的社区获取更新动态～</string>
+</resources>
