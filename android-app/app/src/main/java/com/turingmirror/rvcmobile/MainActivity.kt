@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +21,7 @@ import androidx.core.content.ContextCompat
 import com.turingmirror.rvcmobile.audio.AudioEngine
 import com.turingmirror.rvcmobile.net.BridgeClient
 import com.turingmirror.rvcmobile.net.ConnState
+import com.turingmirror.rvcmobile.ui.RvcTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -48,8 +50,8 @@ class MainActivity : ComponentActivity() {
         var token by remember { mutableStateOf("") }
         var selectedVoice by remember { mutableStateOf("passthrough") }
 
-        MaterialTheme {
-            Surface(Modifier.fillMaxSize()) {
+        RvcTheme {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Column(
                     Modifier
                         .fillMaxSize()
@@ -61,28 +63,36 @@ class MainActivity : ComponentActivity() {
                     StateBanner(state)
 
                     errorMsg?.let {
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                            Text(it, Modifier.padding(12.dp))
+                        Card(
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text(it, Modifier.padding(14.dp))
                         }
                     }
 
                     if (state == ConnState.IDLE || state == ConnState.ERROR) {
-                        OutlinedTextField(
-                            value = host,
-                            onValueChange = { host = it },
-                            label = { Text(stringResource(R.string.server_address_label)) },
-                            placeholder = { Text(stringResource(R.string.server_address_hint)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = token,
-                            onValueChange = { token = it.uppercase() },
-                            label = { Text(stringResource(R.string.pairing_code_label)) },
-                            placeholder = { Text(stringResource(R.string.pairing_code_hint)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        GroupCard {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                OutlinedTextField(
+                                    value = host,
+                                    onValueChange = { host = it },
+                                    label = { Text(stringResource(R.string.server_address_label)) },
+                                    placeholder = { Text(stringResource(R.string.server_address_hint)) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = token,
+                                    onValueChange = { token = it.uppercase() },
+                                    label = { Text(stringResource(R.string.pairing_code_label)) },
+                                    placeholder = { Text(stringResource(R.string.pairing_code_hint)) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                         Button(
                             onClick = {
                                 if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
@@ -106,19 +116,29 @@ class MainActivity : ComponentActivity() {
                         }
 
                         if (voices.isNotEmpty()) {
-                            Text(stringResource(R.string.voice_title), style = MaterialTheme.typography.titleMedium)
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.horizontalScroll(rememberScrollState())
-                            ) {
-                                voices.forEach { (id, name) ->
-                                    FilterChip(
-                                        selected = selectedVoice == id,
-                                        onClick = {
-                                            selectedVoice = id
-                                            client.setVoice(id)
-                                        },
-                                        label = { Text(name) }
+                            GroupCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(stringResource(R.string.voice_title), style = MaterialTheme.typography.titleMedium)
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                                    ) {
+                                        voices.forEach { (id, name) ->
+                                            FilterChip(
+                                                selected = selectedVoice == id,
+                                                onClick = {
+                                                    selectedVoice = id
+                                                    client.setVoice(id)
+                                                },
+                                                label = { Text(name) }
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        stringResource(R.string.latency_title) + "：" +
+                                            "处理 ${"%.1f".format(status.procMs)} ms，缓冲 ${"%.1f".format(status.ringMs)} ms",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -134,16 +154,20 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text(stringResource(R.string.action_start)) }
                         }
-
-                        Text(
-                            stringResource(R.string.latency_title) + "：" +
-                                "处理 ${"%.1f".format(status.procMs)} ms，缓冲 ${"%.1f".format(status.ringMs)} ms",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun GroupCard(content: @Composable ColumnScope.() -> Unit) {
+        Card(
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(Modifier.padding(14.dp), content = content)
         }
     }
 
