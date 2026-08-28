@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Français -->
+<resources>
+
+    <string name="app_name">RVC Fabric Mobile</string>
+
+    <string name="connection_title">Se connecter au PC</string>
+    <string name="server_address_label">Adresse du PC</string>
+    <string name="server_address_hint">par ex. 192.168.1.100</string>
+    <string name="pairing_code_label">Code d\'appairage</string>
+    <string name="pairing_code_hint">Affiché dans la fenêtre du service sur le PC</string>
+    <string name="action_connect">Se connecter</string>
+    <string name="action_disconnect">Se déconnecter</string>
+    <string name="action_start">Démarrer la transformation vocale</string>
+    <string name="action_stop">Arrêter la transformation vocale</string>
+
+    <string name="state_idle">Non connecté</string>
+    <string name="state_connecting">Connexion…</string>
+    <string name="state_connected">Connecté, prêt à démarrer</string>
+    <string name="state_running">Transformation vocale en cours</string>
+    <string name="state_error">Une erreur s\'est produite</string>
+
+    <string name="voice_title">Voix</string>
+    <string name="latency_title">Latence de la liaison</string>
+    <string name="latency_detail">%1$s : %2$s ms de traitement, %3$s ms de tampon</string>
+    <string name="status_underrun">La charge de traitement est élevée ; de brèves coupures sont possibles</string>
+
+    <string name="error_connect_failed">Impossible de joindre le PC. Vérifiez que le service y est démarré et que les deux appareils sont sur le même réseau.</string>
+    <string name="error_pairing_code">Le code d\'appairage est incorrect. Vérifiez le code affiché dans la fenêtre du PC.</string>
+    <string name="error_disconnected">La connexion a été perdue. Vérifiez le réseau puis reconnectez-vous.</string>
+    <string name="error_permission_microphone">L\'accès au microphone est nécessaire pour capter le son. Autorisez-le dans les réglages du système.</string>
+
+    <string name="shizuku_title">Microphone virtuel (fonction expérimentale)</string>
+    <string name="shizuku_description">Une fois activé, les autres applications peuvent reconnaître l\'audio de cette application comme une entrée microphone. Cette fonction repose sur Shizuku ; la première utilisation demande de suivre l\'assistant d\'autorisation.</string>
+    <string name="shizuku_action_setup">Ouvrir l\'assistant de configuration</string>
+
+    <!-- 以下场景允许适度轻松：关注引导与遥测授权 -->
+    <string name="telemetry_request">Aidez-nous à faire mieux : nous n\'envoyons que des statistiques anonymes et des rapports de plantage, jamais le contenu de votre voix. Rejoignez-nous si vous le souhaitez.</string>
+    <string name="telemetry_accept">Je participe</string>
+    <string name="telemetry_decline">Pas maintenant</string>
+    <string name="follow_request">Si cela vous plaît, suivez notre communauté pour recevoir les nouveautés.</string>
+</resources>

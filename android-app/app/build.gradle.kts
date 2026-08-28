@@ -47,6 +47,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
     implementation("androidx.core:core-ktx:1.13.1")
+    // @StringRes。core-ktx 会传递带进来，但网络层用它标注错误 id，
+    // 明写一条免得将来换依赖时无声消失。
+    implementation("androidx.annotation:annotation:1.9.1")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 

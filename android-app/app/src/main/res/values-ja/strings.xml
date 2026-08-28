@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 日本語 -->
+<resources>
+
+    <string name="app_name">RVC Fabric Mobile</string>
+
+    <string name="connection_title">パソコンに接続</string>
+    <string name="server_address_label">パソコンのアドレス</string>
+    <string name="server_address_hint">例：192.168.1.100</string>
+    <string name="pairing_code_label">ペアリングコード</string>
+    <string name="pairing_code_hint">パソコン側のサービス画面に表示されます</string>
+    <string name="action_connect">接続</string>
+    <string name="action_disconnect">切断</string>
+    <string name="action_start">ボイスチェンジを開始</string>
+    <string name="action_stop">ボイスチェンジを停止</string>
+
+    <string name="state_idle">未接続</string>
+    <string name="state_connecting">接続中…</string>
+    <string name="state_connected">接続済み。開始できます</string>
+    <string name="state_running">ボイスチェンジ動作中</string>
+    <string name="state_error">エラーが発生しました</string>
+
+    <string name="voice_title">ボイス</string>
+    <string name="latency_title">通信の遅延</string>
+    <string name="latency_detail">%1$s：処理 %2$s ms、バッファー %3$s ms</string>
+    <string name="status_underrun">処理の負荷が高く、音が途切れることがあります</string>
+
+    <string name="error_connect_failed">パソコンに接続できません。パソコン側のサービスが起動していること、スマートフォンとパソコンが同じネットワークにあることを確認してください。</string>
+    <string name="error_pairing_code">ペアリングコードが正しくありません。パソコンの画面に表示されているコードを確認してください。</string>
+    <string name="error_disconnected">接続が切断されました。ネットワークを確認してから接続し直してください。</string>
+    <string name="error_permission_microphone">音声の取り込みにはマイクの権限が必要です。システム設定で許可してください。</string>
+
+    <string name="shizuku_title">仮想マイク（実験的機能）</string>
+    <string name="shizuku_description">有効にすると、他のアプリがこのアプリの音声をマイク入力として認識します。この機能は Shizuku を利用するため、初回は権限付与のガイドを完了する必要があります。</string>
+    <string name="shizuku_action_setup">設定ガイドを開く</string>
+
+    <!-- 以下场景允许适度轻松：关注引导与遥测授权 -->
+    <string name="telemetry_request">改善にご協力ください。匿名の統計とクラッシュレポートのみを送信し、音声の内容は一切含みません。よろしければご参加ください！</string>
+    <string name="telemetry_accept">参加する</string>
+    <string name="telemetry_decline">今はしない</string>
+    <string name="follow_request">気に入っていただけたら、コミュニティをフォローして最新情報をどうぞ！</string>
+</resources>

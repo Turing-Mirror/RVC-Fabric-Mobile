@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Русский -->
+<resources>
+
+    <string name="app_name">RVC Fabric Mobile</string>
+
+    <string name="connection_title">Подключение к компьютеру</string>
+    <string name="server_address_label">Адрес компьютера</string>
+    <string name="server_address_hint">например, 192.168.1.100</string>
+    <string name="pairing_code_label">Код сопряжения</string>
+    <string name="pairing_code_hint">Показан в окне службы на компьютере</string>
+    <string name="action_connect">Подключиться</string>
+    <string name="action_disconnect">Отключиться</string>
+    <string name="action_start">Начать изменение голоса</string>
+    <string name="action_stop">Остановить изменение голоса</string>
+
+    <string name="state_idle">Нет подключения</string>
+    <string name="state_connecting">Подключение…</string>
+    <string name="state_connected">Подключено, можно начинать</string>
+    <string name="state_running">Изменение голоса работает</string>
+    <string name="state_error">Произошла ошибка</string>
+
+    <string name="voice_title">Голос</string>
+    <string name="latency_title">Задержка канала</string>
+    <string name="latency_detail">%1$s: обработка %2$s мс, буфер %3$s мс</string>
+    <string name="status_underrun">Высокая нагрузка на обработку, возможны короткие пропадания звука</string>
+
+    <string name="error_connect_failed">Не удаётся подключиться к компьютеру. Убедитесь, что служба на нём запущена и оба устройства находятся в одной сети.</string>
+    <string name="error_pairing_code">Неверный код сопряжения. Проверьте код, показанный в окне на компьютере.</string>
+    <string name="error_disconnected">Соединение потеряно. Проверьте сеть и подключитесь снова.</string>
+    <string name="error_permission_microphone">Для записи звука нужен доступ к микрофону. Разрешите его в настройках системы.</string>
+
+    <string name="shizuku_title">Виртуальный микрофон (экспериментально)</string>
+    <string name="shizuku_description">После включения другие приложения смогут воспринимать звук этого приложения как вход микрофона. Функция работает через Shizuku; при первом запуске нужно пройти мастер выдачи прав.</string>
+    <string name="shizuku_action_setup">Открыть мастер настройки</string>
+
+    <!-- 以下场景允许适度轻松：关注引导与遥测授权 -->
+    <string name="telemetry_request">Помогите нам стать лучше: отправляются только анонимная статистика и отчёты о сбоях, содержимое вашего голоса — никогда. Присоединяйтесь, если хотите!</string>
+    <string name="telemetry_accept">Присоединиться</string>
+    <string name="telemetry_decline">Не сейчас</string>
+    <string name="follow_request">Если вам понравилось, подпишитесь на наше сообщество, чтобы узнавать новости.</string>
+</resources>

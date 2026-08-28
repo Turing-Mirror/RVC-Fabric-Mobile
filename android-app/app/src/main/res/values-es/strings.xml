@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Español -->
+<resources>
+
+    <string name="app_name">RVC Fabric Mobile</string>
+
+    <string name="connection_title">Conectar con el PC</string>
+    <string name="server_address_label">Dirección del PC</string>
+    <string name="server_address_hint">p. ej. 192.168.1.100</string>
+    <string name="pairing_code_label">Código de emparejamiento</string>
+    <string name="pairing_code_hint">Aparece en la ventana del servicio en el PC</string>
+    <string name="action_connect">Conectar</string>
+    <string name="action_disconnect">Desconectar</string>
+    <string name="action_start">Iniciar el cambio de voz</string>
+    <string name="action_stop">Detener el cambio de voz</string>
+
+    <string name="state_idle">Sin conexión</string>
+    <string name="state_connecting">Conectando…</string>
+    <string name="state_connected">Conectado, listo para empezar</string>
+    <string name="state_running">Cambio de voz en marcha</string>
+    <string name="state_error">Se ha producido un error</string>
+
+    <string name="voice_title">Voz</string>
+    <string name="latency_title">Latencia del enlace</string>
+    <string name="latency_detail">%1$s: %2$s ms de proceso, %3$s ms de búfer</string>
+    <string name="status_underrun">La carga de proceso es alta; pueden producirse cortes breves</string>
+
+    <string name="error_connect_failed">No se puede conectar con el PC. Compruebe que el servicio está en marcha en él y que ambos dispositivos están en la misma red.</string>
+    <string name="error_pairing_code">El código de emparejamiento no es correcto. Compruebe el código que aparece en la ventana del PC.</string>
+    <string name="error_disconnected">Se ha perdido la conexión. Compruebe la red y vuelva a conectarse.</string>
+    <string name="error_permission_microphone">Se necesita permiso de micrófono para captar el sonido. Concédalo en los ajustes del sistema.</string>
+
+    <string name="shizuku_title">Micrófono virtual (función experimental)</string>
+    <string name="shizuku_description">Al activarlo, otras aplicaciones podrán reconocer el audio de esta aplicación como entrada de micrófono. Esta función depende de Shizuku; la primera vez hay que completar el asistente de autorización.</string>
+    <string name="shizuku_action_setup">Abrir el asistente de configuración</string>
+
+    <!-- 以下场景允许适度轻松：关注引导与遥测授权 -->
+    <string name="telemetry_request">Ayúdenos a mejorar: solo enviamos estadísticas anónimas e informes de fallos, nunca el contenido de su voz. Únase si le apetece.</string>
+    <string name="telemetry_accept">Unirme</string>
+    <string name="telemetry_decline">Ahora no</string>
+    <string name="follow_request">Si le resulta útil, siga a nuestra comunidad para estar al día.</string>
+</resources>

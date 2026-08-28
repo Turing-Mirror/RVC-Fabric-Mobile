@@ -1,6 +1,8 @@
 package com.turingmirror.rvcmobile.net
 
 import android.util.Log
+import androidx.annotation.StringRes
+import com.turingmirror.rvcmobile.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import okhttp3.OkHttpClient
@@ -29,8 +31,17 @@ class BridgeClient(
     private val _state = MutableStateFlow(ConnState.IDLE)
     val state: StateFlow<ConnState> = _state
 
-    private val _errorMsg = MutableStateFlow<String?>(null)
-    val errorMsg: StateFlow<String?> = _errorMsg
+    /**
+     * 出错时给界面的那句话，存的是**字符串资源 id**，不是拼好的中文。
+     *
+     * 这里原来是四条写死的中文字面量。它们在 strings.xml 里各有一条一模一样
+     * 的副本 —— 也就是说翻译了也没用：真正显示出来的是这边这份，八种语言下
+     * 都是中文。而且改文案要改两处，第二处永远会被忘掉。
+     *
+     * 网络层没有 Context，也不该有。它只说「是哪一条错」，取词交给界面。
+     */
+    private val _errorMsg = MutableStateFlow<Int?>(null)
+    val errorMsg: StateFlow<Int?> = _errorMsg
 
     private val _voices = MutableStateFlow<List<Pair<String, String>>>(emptyList())
     val voices: StateFlow<List<Pair<String, String>>> = _voices
@@ -59,7 +70,7 @@ class BridgeClient(
         _errorMsg.value = null
         serverAddr = runCatching { InetAddress.getByName(host) }.getOrNull()
         if (serverAddr == null) {
-            fail("无法连接到电脑。请确认电脑端服务已启动，且手机与电脑处于同一网络。")
+            fail(R.string.error_connect_failed)
             return
         }
         val req = Request.Builder().url("ws://$host:${CONTROL_PORT}").build()
@@ -105,7 +116,7 @@ class BridgeClient(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (_state.value != ConnState.IDLE) {
-                fail("连接已断开。请检查网络后重新连接。")
+                fail(R.string.error_disconnected)
             }
         }
     }
@@ -114,7 +125,7 @@ class BridgeClient(
         when (m.optString("type")) {
             "welcome" -> {
                 if (m.optString("token_error").isNotEmpty()) {
-                    fail("配对码不正确。请核对电脑端窗口中显示的配对码。")
+                    fail(R.string.error_pairing_code)
                     return
                 }
                 session = m.optInt("session", -1)
@@ -133,7 +144,7 @@ class BridgeClient(
             "voice_changed" -> if (m.optBoolean("ok")) currentVoice = m.optString("voice")
             "error" -> {
                 if (m.optString("code") == "bad_token") {
-                    fail("配对码不正确。请核对电脑端窗口中显示的配对码。")
+                    fail(R.string.error_pairing_code)
                 }
             }
             "status" -> _status.value = ServerStatus(
@@ -184,9 +195,9 @@ class BridgeClient(
 
     private fun send(json: String): Boolean = ws?.send(json) ?: false
 
-    fun notifyError(msg: String) = fail(msg)
+    fun notifyError(@StringRes msg: Int) = fail(msg)
 
-    private fun fail(msg: String) {
+    private fun fail(@StringRes msg: Int) {
         _errorMsg.value = msg
         _state.value = ConnState.ERROR
         ws?.cancel()

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 繁体中文 -->
+<resources>
+
+    <string name="app_name">RVC Fabric Mobile</string>
+
+    <string name="connection_title">連線電腦</string>
+    <string name="server_address_label">電腦位址</string>
+    <string name="server_address_hint">例如 192.168.1.100</string>
+    <string name="pairing_code_label">配對碼</string>
+    <string name="pairing_code_hint">顯示在電腦端服務視窗</string>
+    <string name="action_connect">連線</string>
+    <string name="action_disconnect">中斷連線</string>
+    <string name="action_start">開啟變聲</string>
+    <string name="action_stop">停止變聲</string>
+
+    <string name="state_idle">未連線</string>
+    <string name="state_connecting">正在連線…</string>
+    <string name="state_connected">已連線，等待開始</string>
+    <string name="state_running">變聲執行中</string>
+    <string name="state_error">發生錯誤</string>
+
+    <string name="voice_title">音色</string>
+    <string name="latency_title">連線延遲</string>
+    <string name="latency_detail">%1$s：處理 %2$s ms，緩衝 %3$s ms</string>
+    <string name="status_underrun">處理負載較高，可能出現短暫停頓</string>
+
+    <string name="error_connect_failed">無法連線到電腦。請確認電腦端服務已啟動，且手機與電腦處於同一網路。</string>
+    <string name="error_pairing_code">配對碼不正確。請核對電腦端視窗中顯示的配對碼。</string>
+    <string name="error_disconnected">連線已中斷。請檢查網路後重新連線。</string>
+    <string name="error_permission_microphone">需要麥克風權限才能擷取聲音，請在系統設定中允許。</string>
+
+    <string name="shizuku_title">虛擬麥克風（實驗功能）</string>
+    <string name="shizuku_description">啟用後，其他應用程式可將本應用程式的音訊辨識為麥克風輸入。此功能相依 Shizuku，初次使用需完成授權精靈。</string>
+    <string name="shizuku_action_setup">前往設定精靈</string>
+
+    <!-- 以下场景允许适度轻松：关注引导与遥测授权 -->
+    <string name="telemetry_request">幫我們做得更好：僅上傳匿名統計與當機報告，絕不包含您的語音內容。願意的話就加入吧！</string>
+    <string name="telemetry_accept">加入</string>
+    <string name="telemetry_decline">暫不</string>
+    <string name="follow_request">如果覺得好用，歡迎追蹤我們的社群取得更新動態～</string>
+</resources>
