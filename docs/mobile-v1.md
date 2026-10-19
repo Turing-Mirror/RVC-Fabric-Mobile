@@ -83,3 +83,9 @@ APK 同时是客户端及 LSPosed 模块。Java Hook 接管指定目标的 `Audi
 监听改为显式选择已连接的有线／USB／蓝牙耳机类设备；没有设备时保持关闭并提示连接耳机。播放前核对实际路由与选定设备一致，尚未建立路由时只送静音；设备移除或路由改变时关闭监听、暂停并清空 AudioTrack 和待播放队列，UI 开关同步关闭。启动连接不再直接启动播放轨道，监听默认关闭；处理 AudioTrack 短写，避免丢弃未写完的样本。依据 [Android AudioRouting](https://developer.android.com/reference/android/media/AudioRouting) 区分 preferred 与 routed device，并按 [AudioTrack flush](https://developer.android.com/reference/android/media/AudioTrack#flush()) 要求先暂停再清空。
 
 versionCode 5 保留原包名、签名和设置，已覆盖安装到同一台 PJF110。构建、Lint、两项 Android 路由单元测试和八语言 49 条校验通过。真机无耳机状态点击监听后，显示连接耳机提示、开关保持关闭，AudioTrack 为 idle，变声处理继续运行；测试没有开启外放。实际耳机播放质量、耳机拔出与第三方应用 Root 注入尚未完成真机验收，不将运行状态视为音质通过。
+
+### 电脑监听与输入降噪
+
+`--input-denoise` 在 RVC 推理前启用桌面公共引擎的 `I_noise_reduce`，对当前桥接会话和后续切换的音色生效，不写桌面配置。真实 Runtime 的 amitaro 三块推理验证降噪字段确实启用、输出长度正确且数值有限；不能仅凭该测试断言嘶哑或撕裂已消除。
+
+电脑监听改为独立 sounddevice 回调和有界 PCM FIFO，不在推理循环等待声卡写入。原同步写入在低缓冲设备上导致手机输入积压到两秒；播放设备失效曾报 `AUDCLNT_E_DEVICE_INVALIDATED`，现在只关闭电脑监听并报错，不让手机音频任务一同退出。FIFO 回归覆盖分段读取、读完补静音而不重复旧音频、积压上限及切换／停止清空。配置 `--output-device "Microsoft Sound Mapper - Output, MME"` 使用电脑默认播放链路；手机监听仍关闭。

@@ -29,6 +29,8 @@
 
 电脑上的语音软件也要接收手机变声时，可添加 `--output-device "CABLE Input (VB-Audio Virtual Cable)"`；设备名以本机实际完整名称为准。
 
+电脑直接监听可用 `--output-device "Microsoft Sound Mapper - Output, MME"`，跟随电脑默认播放设备；手机监听可保持关闭。需要电脑推理前输入降噪时添加 `--input-denoise`，不改写桌面端设置。
+
 ## 功能
 
 - 实时 RVC：复用桌面端推理、SOLA 拼接、降噪及后处理；移除早期独立 DSP 五档假音色。

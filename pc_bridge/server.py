@@ -38,11 +38,12 @@ async def authentication(request, handler):
 
 
 class BridgeServer:
-    def __init__(self, root, token=None, diagnostic=False, output_device=None, work=None):
+    def __init__(self, root, token=None, diagnostic=False, output_device=None, work=None, input_denoise=False):
         self.catalog = Catalog(root)
         self.token = token or secrets.token_hex(8).upper()
         self.diagnostic = diagnostic
-        self.engine = PassthroughEngine() if diagnostic else RvcEngine(self.catalog)
+        self.engine = PassthroughEngine() if diagnostic else RvcEngine(
+            self.catalog, overrides={"I_noise_reduce": True} if input_denoise else None)
         self.mixer = Mixer()
         self.work = Path(work or self.catalog.root / "User_Data/mobile").resolve()
         self.work.mkdir(parents=True, exist_ok=True)
@@ -82,9 +83,8 @@ class BridgeServer:
         # the CLI's event loop. Create it in the loop that actually serves audio.
         self.input = asyncio.Queue(maxsize=100)
         if self.output_device:
-            import sounddevice as sd
-            self.output = sd.OutputStream(samplerate=RATE, channels=1, dtype="float32",
-                                          device=self.output_device)
+            from .pc_monitor import PcMonitor
+            self.output = PcMonitor(self.output_device, RATE, FRAME)
             self.output.start()
         for loop in (self.audio_loop, self.status_loop):
             task = asyncio.create_task(loop(), name=loop.__name__)
@@ -131,6 +131,8 @@ class BridgeServer:
             self.output.close()
 
     def clear_audio(self):
+        if self.output:
+            self.output.clear()
         self.generation += 1
         self.pending = np.zeros(0, dtype=np.float32)
         self.output_pending = np.zeros(0, dtype=np.float32)
@@ -143,7 +145,7 @@ class BridgeServer:
                 "buffer_ms": self.input.qsize()*20, "drops": self.drops,
                 "tracks": self.mixer.status(), "diagnostic": self.diagnostic,
                 "settings": {k: self.engine.settings.get(k) for k in
-                             ("pitch", "formant", "index_rate", "out_gain_db", "block_time")}}
+                             ("pitch", "formant", "index_rate", "out_gain_db", "block_time", "I_noise_reduce")}}
 
     async def websocket(self, request):
         ws = web.WebSocketResponse(heartbeat=15, max_msg_size=8192)
@@ -292,7 +294,14 @@ class BridgeServer:
                 mixed = self.mixer.mix(chunk)
                 await self.send_to_owner("send_bytes", (mixed*32767).astype("<i2").tobytes())
                 if self.output:
-                    await asyncio.to_thread(self.output.write, mixed.reshape(-1, 1))
+                    try:
+                        self.output.write(mixed)
+                    except Exception as exc:
+                        logging.getLogger(__name__).exception("PC monitor stopped")
+                        with contextlib.suppress(Exception):
+                            self.output.close()
+                        self.output = None
+                        await self.send_to_owner("send_json", {"type": "error", "code": str(exc)})
 
     async def status_loop(self):
         while True:
@@ -409,9 +418,12 @@ def main():
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--diagnostic", action="store_true", help="raw audio only, no RVC")
     parser.add_argument("--output-device", help="optional exact PC output device name")
+    parser.add_argument("--input-denoise", action="store_true", help="enable desktop RVC input noise reduction")
     args = parser.parse_args()
-    server = BridgeServer(args.root, args.token, args.diagnostic, args.output_device)
+    server = BridgeServer(args.root, args.token, args.diagnostic, args.output_device,
+                          input_denoise=args.input_denoise)
     print("Mobile Bridge v1 | port:", args.port, "| pairing code:", server.token, flush=True)
+    print("PC output:", args.output_device or "off", "| input denoise:", args.input_denoise, flush=True)
     web.run_app(server.app(), host=args.host, port=args.port)
 
 

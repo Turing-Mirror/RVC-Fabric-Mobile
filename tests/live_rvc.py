@@ -14,11 +14,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--voice", default="Serika_ZH")
+    p.add_argument("--input-denoise", action="store_true")
     args = p.parse_args()
     catalog = Catalog(args.root)
     print("catalog", len(catalog.models), flush=True)
     voice = next(v for v in catalog.voices() if v["name"] == args.voice)
-    engine = RvcEngine(catalog)
+    engine = RvcEngine(catalog, overrides={"I_noise_reduce": True} if args.input_denoise else None)
     print("loading", voice["name"], flush=True)
     engine.select(voice["id"], "", {"pitch": 0, "f0method": "rmvpe", "index_rate": 0, "block_time": 0.25})
     n = engine.block_samples
@@ -27,6 +28,8 @@ def main():
         output = engine.process(x)
         assert len(output) == n
         assert np.isfinite(output).all()
-    print("RVC_OK", voice["name"], "frames", n, "peak", float(np.max(np.abs(output))))
+    assert bool(engine.stream.gui_config.I_noise_reduce) == args.input_denoise
+    print("RVC_OK", voice["name"], "input_denoise", engine.stream.gui_config.I_noise_reduce,
+          "frames", n, "peak", float(np.max(np.abs(output))))
 
 if __name__ == "__main__": main()

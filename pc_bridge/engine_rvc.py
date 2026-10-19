@@ -7,11 +7,12 @@ import numpy as np
 
 class RvcEngine:
     """Desktop RVC/SOLA/FX with network audio instead of a soundcard."""
-    def __init__(self, catalog, sample_rate=48000):
+    def __init__(self, catalog, sample_rate=48000, overrides=None):
         self.catalog, self.sr = catalog, sample_rate
         self.voice_id, self.profile = "", ""
         self.stream = self.rvc = self.config = None
         self.settings = {}
+        self.overrides = dict(overrides or {})
 
     def _imports(self):
         if self.config is not None:
@@ -35,6 +36,7 @@ class RvcEngine:
         model = self.catalog.models[voice]
         cfg = self.catalog.settings(voice, profile)
         cfg.update(patch or {})
+        cfg.update(self.overrides)
         cfg.update(sr_type="sr_device", dsp_enabled=False)
         rvc = RVC(float(cfg.get("pitch", 0)), float(cfg.get("formant", 0)),
                   model["path"], model["index"], float(cfg.get("index_rate", 0)),
