@@ -72,6 +72,6 @@ APK 同时是客户端及 LSPosed 模块。Java Hook 接管指定目标的 `Audi
 
 随后接入 PJF110（Android 15）真机。原版确认处于运行状态、MIC 未被系统静音，但界面为 `0.0 ms processing, 2000.0 ms buffer`。桥接日志确认 Python 3.9 报错 `got Future attached to a different loop`：CLI 在 `web.run_app` 前创建音频队列，队列绑定到非服务事件循环，导致音频任务退出。
 
-音频队列改在 aiohttp startup 内创建；新增同步构造、另一事件循环启动并回传音频的回归测试。断线写入异常不再终止音频／状态任务；后台任务异常写入完整日志并停止运行状态。Android 在重连前清除旧 ERROR，避免新建前台服务被旧错误立即停止。APK 保留原包名及签名，versionCode 为 3，支持保留数据覆盖安装。
+音频队列改在 aiohttp startup 内创建；新增同步构造、另一事件循环启动并回传音频的回归测试。断线写入异常不再终止音频／状态任务；后台任务异常写入完整日志并停止运行状态。Android 在重连前清除旧 ERROR，避免新建前台服务被旧错误立即停止。真机重连还发现 Root broker 的阻塞 accept 在 close 后仍占用抽象 socket 地址，报 `Address already in use`；停止时先唤醒 accept、等待线程退出，释放地址后再重连。APK 保留原包名及签名，versionCode 为 4，支持保留数据覆盖安装。
 
-桌面 Python 3.9／aiohttp 3.8.3 与 Python 3.13 均通过 9 项回归；APK 构建及 Lint 通过。真机连接原局域网地址、选择 amitaro、开启实时变声后，界面实测处理耗时约 31 ms、缓冲 0 ms。此数值是电脑单块处理耗时，不是手机端到端延迟；本次不据此声明 QQ、微信或游戏的 Root 注入已经验收。
+桌面 Python 3.9／aiohttp 3.8.3 与 Python 3.13 均通过 9 项回归；APK 构建及 Lint 通过。真机连接原局域网地址、选择 amitaro、开启实时变声后，界面实测处理耗时约 31 ms、缓冲 0 ms；连续三次断开、重连无需重启进程，未再出现地址占用错误。此数值是电脑单块处理耗时，不是手机端到端延迟；本次不据此声明 QQ、微信或游戏的 Root 注入已经验收。

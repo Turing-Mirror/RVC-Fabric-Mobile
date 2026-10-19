@@ -3,6 +3,7 @@ package com.turingmirror.rvcmobile.vm
 import android.content.Context
 import android.net.LocalServerSocket
 import android.net.LocalSocket
+import android.net.LocalSocketAddress
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.util.concurrent.ArrayBlockingQueue
@@ -11,13 +12,15 @@ import java.util.concurrent.TimeUnit
 
 class ModuleBroker(private val context: Context) {
     @Volatile private var server: LocalServerSocket? = null
+    private var acceptThread: Thread? = null
     private val peers = ConcurrentHashMap<LocalSocket, ArrayBlockingQueue<ShortArray>>()
     fun start() {
         val listener = LocalServerSocket(SOCKET)
         server = listener
-        Thread({
+        acceptThread = Thread({
             while (server != null) {
                 val socket = try { listener.accept() } catch (_: Exception) { break }
+                if (server !== listener) { socket.close(); break }
                 val allowed = context.getSharedPreferences("mobile", 0)
                     .getString("targets", ModuleProvider.DEFAULT_TARGETS)!!.split(',').map { it.trim() }.toSet()
                 val packages = context.packageManager.getPackagesForUid(socket.peerCredentials.uid) ?: emptyArray()
@@ -26,7 +29,7 @@ class ModuleBroker(private val context: Context) {
                 peers[socket] = queue
                 Thread({ serve(socket, queue) }, "module-pcm").start()
             }
-        }, "module-broker").start()
+        }, "module-broker").also { it.start() }
     }
     fun publish(pcm: ShortArray) {
         peers.values.forEach { q -> if (!q.offer(pcm)) { q.clear(); q.offer(pcm) } }
@@ -62,7 +65,15 @@ class ModuleBroker(private val context: Context) {
         } catch (_: Exception) { } finally { peers.remove(socket); runCatching { socket.close() } }
     }
     fun stop() {
-        val old = server; server = null; runCatching { old?.close() }
+        val old = server; server = null
+        if (old != null) {
+            // Closing an fd on another thread does not cancel Linux accept().
+            // Wake it first, then wait for it to release the abstract address.
+            runCatching { LocalSocket().use { it.connect(LocalSocketAddress(SOCKET)) } }
+            runCatching { old.close() }
+            acceptThread?.join(1000)
+            acceptThread = null
+        }
         peers.keys.forEach { runCatching { it.close() } }; peers.clear()
     }
     companion object { const val SOCKET = "rvc-fabric-mobile-pcm-v1" }
