@@ -57,4 +57,5 @@
     <string name="mobile_job_done">完了</string>
     <string name="mobile_job_cancelled">キャンセル済み</string>
     <string name="mobile_job_waiting">準備完了</string>
+    <string name="mobile_monitor_headphones_required">モニターを有効にするにはイヤホンを接続してください。ハウリング防止のため、スマートフォンのスピーカーでは再生しません。</string>
 </resources>

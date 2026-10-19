@@ -1,10 +1,14 @@
 package com.turingmirror.rvcmobile.audio
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.*
+import android.os.Handler
+import android.os.Looper
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class AudioEngine {
     private val running = AtomicBoolean(false)
@@ -13,12 +17,23 @@ class AudioEngine {
     private var captureThread: Thread? = null
     private var playbackThread: Thread? = null
     private val playback = ArrayBlockingQueue<ShortArray>(100)
-    @Volatile var monitor = false
+    val monitoring = MutableStateFlow(false)
+    private val monitorLock = Any()
+    private var manager: AudioManager? = null
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            if (removed.any { it.id == track?.preferredDevice?.id }) setMonitoring(false)
+        }
+    }
+    private val routingListener = AudioRouting.OnRoutingChangedListener { routing ->
+        val device = routing.routedDevice
+        if (monitoring.value && device != null && device.id != track?.preferredDevice?.id) setMonitoring(false)
+    }
     @Volatile var recording = false
     private val recordingBytes = ByteArrayOutputStream()
 
     @SuppressLint("MissingPermission")
-    fun start(onError: (String) -> Unit, onFrame: (ShortArray) -> Unit) {
+    fun start(context: Context, onError: (String) -> Unit, onFrame: (ShortArray) -> Unit) {
         if (running.get()) return
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         require(min > 0)
@@ -28,8 +43,11 @@ class AudioEngine {
         val output = AudioTrack(AudioManager.STREAM_MUSIC, RATE, AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, FRAME * 4), AudioTrack.MODE_STREAM)
         record = input; track = output
+        manager = context.getSystemService(AudioManager::class.java)
+        manager?.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+        output.addOnRoutingChangedListener(routingListener, Handler(Looper.getMainLooper()))
         running.set(true)
-        try { input.startRecording(); output.play() } catch (e: Exception) { stop(); throw e }
+        try { input.startRecording() } catch (e: Exception) { stop(); throw e }
         captureThread = Thread({
             try {
                 while (running.get()) {
@@ -57,7 +75,26 @@ class AudioEngine {
             try {
                 while (running.get()) {
                     val pcm = playback.take()
-                    if (monitor) output.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+                    synchronized(monitorLock) {
+                        if (monitoring.value) {
+                            val preferred = output.preferredDevice
+                            val attached = headphones().any { it.id == preferred?.id }
+                            val routed = output.routedDevice
+                            if (!attached || (routed != null && routed.id != preferred?.id)) {
+                                setMonitoring(false)
+                            } else {
+                                // A preferred route is not a guaranteed route. Only
+                                // silence may be written until Android confirms it.
+                                val data = if (routed == null) ShortArray(pcm.size) else pcm
+                                var offset = 0
+                                while (offset < data.size && monitoring.value && running.get()) {
+                                    val written = output.write(data, offset, data.size-offset, AudioTrack.WRITE_BLOCKING)
+                                    check(written > 0) { "monitor_failed" }
+                                    offset += written
+                                }
+                            }
+                        }
+                    }
                 }
             } catch (_: InterruptedException) { } catch (e: Exception) {
                 if (running.getAndSet(false)) onError(e.message ?: "monitor_failed")
@@ -67,6 +104,26 @@ class AudioEngine {
 
     fun enqueue(pcm: ShortArray) {
         if (!playback.offer(pcm)) { playback.clear(); playback.offer(pcm) }
+    }
+
+    private fun headphones() = manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        ?.filter { MonitorRouting.isHeadphone(it.type) }.orEmpty()
+
+    fun setMonitoring(enabled: Boolean): Boolean = synchronized(monitorLock) {
+        val output = track
+        if (enabled) {
+            val device = headphones().firstOrNull { it.id == output?.routedDevice?.id }
+                ?: headphones().firstOrNull()
+            if (output == null || device == null || !output.setPreferredDevice(device)) return@synchronized false
+            playback.clear()
+            output.play()
+            monitoring.value = true
+        } else {
+            monitoring.value = false
+            playback.clear()
+            runCatching { output?.pause(); output?.flush() }
+        }
+        true
     }
 
     fun beginRecording() { synchronized(recordingBytes) { recordingBytes.reset(); recording = true } }
@@ -81,12 +138,16 @@ class AudioEngine {
     }
 
     fun stop() {
+        setMonitoring(false)
         running.set(false); recording = false
         runCatching { record?.stop() }
         captureThread?.interrupt(); playbackThread?.interrupt()
         captureThread?.join(1000); playbackThread?.join(1000)
         record?.release(); record = null
+        runCatching { manager?.unregisterAudioDeviceCallback(deviceCallback) }
+        track?.removeOnRoutingChangedListener(routingListener)
         runCatching { track?.stop() }; track?.release(); track = null
+        manager = null
         playback.clear()
     }
 

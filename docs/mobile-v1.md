@@ -75,3 +75,11 @@ APK 同时是客户端及 LSPosed 模块。Java Hook 接管指定目标的 `Audi
 音频队列改在 aiohttp startup 内创建；新增同步构造、另一事件循环启动并回传音频的回归测试。断线写入异常不再终止音频／状态任务；后台任务异常写入完整日志并停止运行状态。Android 在重连前清除旧 ERROR，避免新建前台服务被旧错误立即停止。真机重连还发现 Root broker 的阻塞 accept 在 close 后仍占用抽象 socket 地址，报 `Address already in use`；停止时先唤醒 accept、等待线程退出，释放地址后再重连。APK 保留原包名及签名，versionCode 为 4，支持保留数据覆盖安装。
 
 桌面 Python 3.9／aiohttp 3.8.3 与 Python 3.13 均通过 9 项回归；APK 构建及 Lint 通过。真机连接原局域网地址、选择 amitaro、开启实时变声后，界面实测处理耗时约 31 ms、缓冲 0 ms；连续三次断开、重连无需重启进程，未再出现地址占用错误。此数值是电脑单块处理耗时，不是手机端到端延迟；本次不据此声明 QQ、微信或游戏的 Root 注入已经验收。
+
+### 2026-10-19 手机外放回授修复
+
+用户报告撕裂炸音、无限重复，并确认使用手机外放。AudioPolicy 可用输出只有 Speaker、Earpiece、Telephony Tx，媒体路由为 speaker，未识别到耳机。旧版“耳机监听”直接播放到默认媒体输出，未确认实际输出设备，外放被 MIC 再次采集后循环变声。此前仅凭处理耗时和缓冲恢复正常宣布完成，没有完成声音验收。
+
+监听改为显式选择已连接的有线／USB／蓝牙耳机类设备；没有设备时保持关闭并提示连接耳机。播放前核对实际路由与选定设备一致，尚未建立路由时只送静音；设备移除或路由改变时关闭监听、暂停并清空 AudioTrack 和待播放队列，UI 开关同步关闭。启动连接不再直接启动播放轨道，监听默认关闭；处理 AudioTrack 短写，避免丢弃未写完的样本。依据 [Android AudioRouting](https://developer.android.com/reference/android/media/AudioRouting) 区分 preferred 与 routed device，并按 [AudioTrack flush](https://developer.android.com/reference/android/media/AudioTrack#flush()) 要求先暂停再清空。
+
+versionCode 5 保留原包名、签名和设置，已覆盖安装到同一台 PJF110。构建、Lint、两项 Android 路由单元测试和八语言 49 条校验通过。真机无耳机状态点击监听后，显示连接耳机提示、开关保持关闭，AudioTrack 为 idle，变声处理继续运行；测试没有开启外放。实际耳机播放质量、耳机拔出与第三方应用 Root 注入尚未完成真机验收，不将运行状态视为音质通过。

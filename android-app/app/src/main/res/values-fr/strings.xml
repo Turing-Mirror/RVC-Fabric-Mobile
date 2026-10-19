@@ -57,4 +57,5 @@
     <string name="mobile_job_done">Terminé</string>
     <string name="mobile_job_cancelled">Annulé</string>
     <string name="mobile_job_waiting">Prêt</string>
+    <string name="mobile_monitor_headphones_required">Branchez un casque pour activer le retour audio. Le haut-parleur du téléphone est désactivé pour éviter le larsen.</string>
 </resources>

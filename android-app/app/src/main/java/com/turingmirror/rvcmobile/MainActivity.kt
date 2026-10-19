@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
         var compare by remember { mutableStateOf(setOf<String>()) }
         var pitch by remember { mutableStateOf(0f) }
         var gain by remember { mutableStateOf(0f) }
-        var monitor by remember { mutableStateOf(false) }
+        val monitor by MobileSession.audio.monitoring.collectAsState()
         var inject by remember { mutableStateOf(prefs.getBoolean("inject", false)) }
         var shizuku by remember { mutableStateOf(prefs.getBoolean("shizuku", false)) }
         var targets by remember { mutableStateOf(prefs.getString("targets", ModuleProvider.DEFAULT_TARGETS)!!) }
@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
                     }))
                     if (error.isNotEmpty()) {
                         val message = when {
+                            error == "monitor_headphones_required" -> R.string.mobile_monitor_headphones_required
                             error.contains("permission") -> R.string.mobile_permission_error
                             error.contains("shizuku", true) || error.contains("audio_policy") || error.contains("android_13") -> R.string.mobile_injection_error
                             error.contains("connection") || error.contains("pairing") || error.contains("network") -> R.string.mobile_connection_error
@@ -194,7 +195,11 @@ class MainActivity : ComponentActivity() {
                                 onValueChangeFinished={client.command("settings", JSONObject().put("patch", JSONObject().put("out_gain_db", gain.toInt())))})
                             Text(stringResource(R.string.latency_detail, stringResource(R.string.latency_title),
                                 "%.1f".format(status.optDouble("proc_ms")), "%.1f".format(status.optDouble("buffer_ms"))))
-                            Row { Switch(monitor, {monitor=it; MobileSession.audio.monitor=it}); Text(stringResource(R.string.mobile_monitor)) }
+                            Row { Switch(monitor, {
+                                if (MobileSession.audio.setMonitoring(it)) {
+                                    if (client.error.value == "monitor_headphones_required") client.error.value = ""
+                                } else client.error.value = "monitor_headphones_required"
+                            }); Text(stringResource(R.string.mobile_monitor)) }
                             Button(onClick={client.command(if(state==ConnState.RUNNING) "stop" else "start")}) {
                                 Text(stringResource(if(state==ConnState.RUNNING) R.string.action_stop else R.string.action_start))
                             }

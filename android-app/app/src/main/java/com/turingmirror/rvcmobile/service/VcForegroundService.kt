@@ -56,7 +56,7 @@ class VcForegroundService : Service() {
             try {
                 MobileSession.broker?.stop()
                 MobileSession.broker = ModuleBroker(applicationContext).also { it.start() }
-                MobileSession.audio.start({MobileSession.client.fail(it)}) { MobileSession.client.send(it) }
+                MobileSession.audio.start(applicationContext, {MobileSession.client.fail(it)}) { MobileSession.client.send(it) }
                 if (getSharedPreferences("mobile",0).getBoolean("shizuku",false)) {
                     withContext(Dispatchers.Main) { MobileSession.useShizuku(applicationContext, true) }
                 }

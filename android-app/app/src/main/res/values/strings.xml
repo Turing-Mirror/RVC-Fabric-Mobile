@@ -57,4 +57,5 @@
     <string name="mobile_job_done">Completed</string>
     <string name="mobile_job_cancelled">Cancelled</string>
     <string name="mobile_job_waiting">Ready</string>
+    <string name="mobile_monitor_headphones_required">Connect headphones to enable monitoring. Phone speaker monitoring is disabled to prevent feedback.</string>
 </resources>

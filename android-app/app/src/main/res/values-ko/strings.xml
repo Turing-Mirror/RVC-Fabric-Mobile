@@ -57,4 +57,5 @@
     <string name="mobile_job_done">완료</string>
     <string name="mobile_job_cancelled">취소됨</string>
     <string name="mobile_job_waiting">준비됨</string>
+    <string name="mobile_monitor_headphones_required">모니터링을 켜려면 이어폰을 연결하세요. 소리의 반복 피드백을 방지하기 위해 휴대폰 스피커로는 재생하지 않습니다.</string>
 </resources>

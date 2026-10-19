@@ -57,4 +57,5 @@
     <string name="mobile_job_done">Завершено</string>
     <string name="mobile_job_cancelled">Отменено</string>
     <string name="mobile_job_waiting">Готово</string>
+    <string name="mobile_monitor_headphones_required">Подключите наушники для мониторинга. Динамик телефона отключён во избежание акустической обратной связи.</string>
 </resources>
