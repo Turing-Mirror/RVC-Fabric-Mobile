@@ -31,3 +31,4 @@ Thumbs.db
 *.token
 User_Data/
 dist/
+.local/
