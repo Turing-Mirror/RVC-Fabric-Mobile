@@ -1,0 +1,69 @@
+# 手机版更新 v1
+
+## 结构
+
+手机 AudioRecord → 配对后的 WebSocket → 电脑 RVC 公共处理模块 → 音频库混音 → 手机监听／Shizuku／LSPosed。
+
+电脑桥接独立运行，读取已安装桌面端的 Runtime、模型、index、预设、音频库；不写桌面设置或争用 `command.json`。它有独立 GPU 模型实例，与桌面同时推理时会额外占用显存。不是将桌面 Tauri 界面直接移植到手机。
+
+`RvcEngine` 使用 `tools/realtime_block.py` 的公共处理与块几何，网络调度在外层。上一块耗时写回 `last_infer_ms`；DirectML 的 IO 缓冲放在 CPU。切换、设置和推理经单线程执行器串行运行，切换时清空旧会话缓冲。
+
+输入／输出是 48 kHz、单声道、PCM16LE、20 ms。模型预设决定推理块长；不足 20 ms 的输出余数跨块保留，避免 250 ms 等块长持续补零造成时钟漂移。输入最多积压两秒；断线停止会话，无输入两秒自动停止推理。
+
+文件转换暂停实时会话，完成后恢复先前的音色、设置及运行状态。输入和结果位于桌面 `User_Data/mobile/`；不自动删除用户音频。FFmpeg 从桌面安装目录或 PATH 查找，缺少时明确报错。
+
+## 协议 1
+
+所有入口要求 `Authorization: Bearer <配对码>`。默认 TCP 8787，可通过 `--port` 调整；局域网与 USB 网络共享使用同一协议。新协议替换早期 WS + UDP 双端口试验。
+
+| 入口 | 内容 |
+| --- | --- |
+| `GET /v1/ws` | `welcome` 包含协议、音频格式、音色、预设、音频库、桌面版本；只允许一个音频会话 |
+| WS 二进制 | 每帧 1920 字节，双向格式一致 |
+| `select` | `voice` 稳定 ID，可选 `profile`；`__default__` 表示音色默认预设 |
+| `settings` | `patch` 可含 `pitch`、`formant`、`index_rate`、`out_gain_db`、`block_time` |
+| `start`／`stop` | 开始／停止；未选择真实音色不能开始 |
+| `refresh` | 重读电脑音色、预设和音频库 |
+| `play` | 混入库中指定 `id` 的音频片段 |
+| `clip` | `id`、`action`、`value` 控制暂停、循环、音量、定位、停止；`stop_all` 停止所有片段 |
+| `master_gain` | 混音总增益 0–2 |
+| `POST /v1/uploads` | 上传原始文件字节，返回上传 ID；不接受客户端指定电脑路径 |
+| `POST /v1/jobs` | 上传 `file`、音色 ID 列表 `voices`、`pitch`；返回任务 ID |
+| `GET /v1/jobs/{id}` | 状态、进度、原声与各音色输出文件 |
+| `DELETE /v1/jobs/{id}` | 请求取消，下一个音频块生效 |
+| `GET /v1/files/{name}` | 仅下载本服务生成的原声或转换结果 |
+
+`--diagnostic` 是明确标注的原声链路验证，不提供 DSP 假音色或 RVC 转换。
+
+## 两种麦克风接入
+
+两种方案并存，运行时选用其一，不强迫任何设备安装另一套环境。
+
+### Shizuku，无需 root
+
+Android 13 以上，以 Shizuku 用户服务的 shell 身份注册 AudioPolicy 注入 mix，为 VOICE_COMMUNICATION、VOICE_RECOGNITION、CAMCORDER 分别创建 AudioTrack。Binder 发送 PCM16，每个录音预设独立队列及写入线程；关闭或断开服务时释放轨道并注销策略。客户端采集使用 MIC，避免把自己的输入也改成回传。
+
+系统必须允许 shell 注册所需策略；不兼容的 ROM 会返回实际错误。MIC／DEFAULT 和厂商私有采集路径不在当前覆盖范围。没有将参考示例的相机录音成功推导成所有应用可用。
+
+### Magisk／LSPosed，root
+
+APK 同时是客户端及 LSPosed 模块。Java Hook 接管指定目标的 `AudioRecord.startRecording/read/stop/release`，支持 byte、short、float、ByteBuffer，按目标采样率和单／双声道适配。通过 LSPosed 官方 `native_init` API 处理 AAudio 同步输入和回调，支持 PCM16／float。
+
+目标进程通过 ContentProvider 查询启用状态，Provider 核对调用 UID 对应包名；PCM 抽象 Unix socket 再核对对端 UID。每个录音流独立队列、缺帧补静音。目标包名与 LSPosed 作用域都要包含目标应用；改变开关或作用域后重启目标应用。
+
+原生 AAudio 仍由原流维持节拍，受具体系统的并发录音策略影响。OpenSL ES 直接采集、厂商私有音频路径没有声明支持。无需另外刷 HAL 或修改 SELinux。
+
+参考：[LSPosed Native Hook](https://github.com/LSPosed/LSPosed/wiki/Native-Hook)、[Android AudioPolicy 注入示例及其限制](https://github.com/yume-chan/MicInjector)。
+
+## 验证情况
+
+2026-10-19：
+
+- Debug APK 及 arm64-v8a、armeabi-v7a、x86_64 原生库可构建；Android Lint 无错误。
+- 八语言结构、占位符与引用校验通过。
+- Python 回归覆盖预设／index、混音、暂停／循环／停止、鉴权、上传访问、单会话及 WS 音频回传；在 Python 3.13／aiohttp 3.12 和桌面 Python 3.9／aiohttp 3.8.3 分别验证。
+- 真实桌面 Runtime 加载 Serika 音色，调用公共处理模块，输出长度和数值检查通过。
+- `tests/live_workflow.py` 验证真实 RVC 的 WS 音频回传、上传、两音色转换、结果 WAV 下载与原音色恢复。
+- `adb devices -l` 没有连接设备。Android 安装操作、后台采集、Shizuku 策略注册、LSPosed 注入、QQ／微信／游戏通话、USB 链路和端到端延迟均尚未真机验收。
+
+代码构建与 PC 验证不等于手机通话验收。Debug APK 使用开发签名；正式发布签名私钥不入库。

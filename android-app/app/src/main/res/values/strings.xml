@@ -4,11 +4,8 @@
 
     <string name="app_name">RVC Fabric Mobile</string>
 
-    <string name="connection_title">Connect to PC</string>
     <string name="server_address_label">PC address</string>
-    <string name="server_address_hint">e.g. 192.168.1.100</string>
     <string name="pairing_code_label">Pairing code</string>
-    <string name="pairing_code_hint">Shown in the service window on your PC</string>
     <string name="action_connect">Connect</string>
     <string name="action_disconnect">Disconnect</string>
     <string name="action_start">Start voice change</string>
@@ -23,20 +20,41 @@
     <string name="voice_title">Voice</string>
     <string name="latency_title">Link latency</string>
     <string name="latency_detail">%1$s: %2$s ms processing, %3$s ms buffer</string>
-    <string name="status_underrun">Processing load is high; brief dropouts are possible</string>
 
-    <string name="error_connect_failed">Cannot reach the PC. Make sure the service is running on it and that both devices are on the same network.</string>
-    <string name="error_pairing_code">The pairing code is incorrect. Check the code shown in the window on your PC.</string>
-    <string name="error_disconnected">The connection was lost. Check your network and connect again.</string>
-    <string name="error_permission_microphone">Microphone access is required to capture audio. Please allow it in system settings.</string>
 
-    <string name="shizuku_title">Virtual microphone (experimental)</string>
-    <string name="shizuku_description">Once enabled, other apps can treat this app\'s audio as microphone input. This relies on Shizuku; the first run walks you through granting access.</string>
-    <string name="shizuku_action_setup">Open the setup guide</string>
 
     <!-- 以下场景允许适度轻松：关注引导与遥测授权 -->
-    <string name="telemetry_request">Help us make it better: anonymous statistics and crash reports only, never your voice. Join in if you like!</string>
-    <string name="telemetry_accept">Join in</string>
-    <string name="telemetry_decline">Not now</string>
-    <string name="follow_request">If you like it, follow our community for updates!</string>
+    <string name="mobile_pitch">Pitch: %1$d</string>
+    <string name="mobile_gain">Volume: %1$d dB</string>
+    <string name="mobile_monitor">Headphone monitoring</string>
+    <string name="mobile_refresh">Refresh library</string>
+    <string name="mobile_conversion">Recording and conversion</string>
+    <string name="mobile_choose">Choose audio</string>
+    <string name="mobile_record_stop">Finish recording</string>
+    <string name="mobile_record">Record</string>
+    <string name="mobile_convert">Convert selected voices</string>
+    <string name="mobile_job">%1$s · %2$d%%</string>
+    <string name="mobile_cancel">Cancel</string>
+    <string name="mobile_original">Listen to original</string>
+    <string name="mobile_listen">Listen</string>
+    <string name="mobile_share">Save or share</string>
+    <string name="mobile_clips">Audio clips</string>
+    <string name="mobile_pause">Pause / resume</string>
+    <string name="mobile_loop">Toggle loop</string>
+    <string name="mobile_stop">Stop</string>
+    <string name="mobile_stop_all">Stop all</string>
+    <string name="mobile_root">Root microphone</string>
+    <string name="mobile_root_help">Enable this module in LSPosed for the selected apps, enable this switch, connect to the PC, then restart the target app. Shizuku is not required.</string>
+    <string name="mobile_targets">Target package names, separated by commas</string>
+    <string name="mobile_save">Save</string>
+    <string name="mobile_shizuku">Shizuku microphone</string>
+    <string name="mobile_shizuku_help">No root required. Android 13 or later and a running Shizuku service are required. Supports voice-communication, voice-recognition and camera capture presets where allowed by the device. Use either this route or LSPosed root.</string>
+    <string name="mobile_permission_error">Allow microphone and Shizuku permissions, then try again.</string>
+    <string name="mobile_injection_error">Cannot enable microphone injection. Check authorization and device compatibility.</string>
+    <string name="mobile_connection_error">Cannot connect. Check the PC address, pairing code and network.</string>
+    <string name="mobile_operation_error">Operation failed. Check the connection or retry the operation.</string>
+    <string name="mobile_job_running">Converting</string>
+    <string name="mobile_job_done">Completed</string>
+    <string name="mobile_job_cancelled">Cancelled</string>
+    <string name="mobile_job_waiting">Ready</string>
 </resources>

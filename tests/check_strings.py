@@ -49,18 +49,7 @@ PLATFORM_OWNED = {"app_name"}
 #: 让它们混在正常条目里 —— 「这条还在用吗」永远要人肉判断，正是桌面端积下 163
 #: 条死文案的原因。所以列在这儿，每一条写清楚等哪个东西落地。落地之后从这里
 #: 划掉，第四道校验自然接管。
-PENDING = {
-    # vm/ShizukuVirtualMic.kt 现在是空壳（start() 里就一个 TODO），
-    # 也没有任何界面调用它。等虚拟麦克风那一屏做出来。
-    "shizuku_title",
-    "shizuku_description",
-    "shizuku_action_setup",
-    # 遥测授权与关注引导：一行代码都还没有，连询问的时机都没定。
-    "telemetry_request",
-    "telemetry_accept",
-    "telemetry_decline",
-    "follow_request",
-}
+PENDING: set[str] = set()
 
 
 def load(path: Path) -> dict[str, str]:

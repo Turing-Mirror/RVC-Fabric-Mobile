@@ -30,3 +30,4 @@ Thumbs.db
 # Local secrets / pairing tokens
 *.token
 User_Data/
+dist/

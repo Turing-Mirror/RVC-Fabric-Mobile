@@ -1,71 +1,77 @@
 package com.turingmirror.rvcmobile.service
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.Service
+import android.app.*
 import android.content.Intent
-import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.turingmirror.rvcmobile.R
+import com.turingmirror.rvcmobile.MainActivity
 import com.turingmirror.rvcmobile.audio.AudioEngine
 import com.turingmirror.rvcmobile.net.BridgeClient
+import com.turingmirror.rvcmobile.net.ConnState
+import com.turingmirror.rvcmobile.vm.ModuleBroker
+import com.turingmirror.rvcmobile.vm.ShizukuVirtualMic
+import android.content.Context
+import kotlinx.coroutines.*
+
+object MobileSession {
+    val audio = AudioEngine()
+    var broker: ModuleBroker? = null
+    var shizuku: ShizukuVirtualMic? = null
+    val client = BridgeClient { pcm -> audio.enqueue(pcm); broker?.publish(pcm); shizuku?.offer(pcm) }
+    @Volatile var active = false
+    fun useShizuku(context: Context, enabled: Boolean) {
+        shizuku?.stop(); shizuku = null
+        if (enabled) shizuku = ShizukuVirtualMic(context) {client.error.value=it}.also {it.start()}
+    }
+}
 
 class VcForegroundService : Service() {
-
-    private var client: BridgeClient? = null
-    private var audio: AudioEngine? = null
-
-    override fun onBind(intent: Intent?): IBinder? {
-        return VcBinder()
-    }
-
-    inner class VcBinder : android.os.Binder() {
-        fun client(): BridgeClient? = client
-        fun audio(): AudioEngine? = audio
-    }
-
+    private val scope = CoroutineScope(SupervisorJob()+Dispatchers.IO)
+    override fun onBind(intent: Intent?): IBinder? = null
     override fun onCreate() {
         super.onCreate()
-        startForegroundNotification()
-    }
-
-    fun startSession(host: String, token: String) {
-        if (client != null) return
-        audio = AudioEngine()
-        client = BridgeClient { pcm -> audio?.enqueueForPlayback(pcm) }
-        audio?.startPlayback()
-        audio?.startCapture { frame -> client?.sendMicFrame(frame) }
-        client?.connect(host, token)
-    }
-
-    private fun startForegroundNotification() {
-        val nm = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
-            )
+        MobileSession.active = true
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel("voice", getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
+        val pending = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, VcForegroundService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
+        startForeground(1, NotificationCompat.Builder(this, "voice").setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle(getString(R.string.app_name)).setContentText(getString(R.string.state_connected))
+            .setContentIntent(pending).addAction(0, getString(R.string.action_disconnect), stop).setOngoing(true).build())
+        scope.launch {
+            MobileSession.client.state.collect { state ->
+                if (state == ConnState.ERROR) {
+                    MobileSession.audio.stop()
+                    MobileSession.broker?.stop(); MobileSession.broker = null
+                    MobileSession.shizuku?.stop(); MobileSession.shizuku = null
+                    stopSelf()
+                }
+            }
         }
-        val n: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText(getString(R.string.state_running))
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setOngoing(true)
-            .build()
-        startForeground(NOTIFICATION_ID, n)
     }
-
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "stop") { MobileSession.client.disconnect(); stopSelf(); return START_NOT_STICKY }
+        scope.launch {
+            try {
+                MobileSession.broker?.stop()
+                MobileSession.broker = ModuleBroker(applicationContext).also { it.start() }
+                MobileSession.audio.start({MobileSession.client.fail(it)}) { MobileSession.client.send(it) }
+                if (getSharedPreferences("mobile",0).getBoolean("shizuku",false)) {
+                    withContext(Dispatchers.Main) { MobileSession.useShizuku(applicationContext, true) }
+                }
+                MobileSession.client.connect(intent?.getStringExtra("host") ?: "", intent?.getStringExtra("token") ?: "")
+            } catch (e: Exception) { MobileSession.client.fail(e.message ?: "connection_failed"); stopSelf() }
+        }
+        return START_NOT_STICKY
+    }
     override fun onDestroy() {
-        client?.disconnect()
-        audio?.stop()
-        client = null
-        audio = null
+        scope.cancel()
+        MobileSession.audio.stop()
+        MobileSession.broker?.stop(); MobileSession.broker = null
+        MobileSession.shizuku?.stop(); MobileSession.shizuku = null
+        if (MobileSession.client.state.value != ConnState.ERROR) MobileSession.client.disconnect()
+        MobileSession.active = false
         super.onDestroy()
-    }
-
-    companion object {
-        private const val CHANNEL_ID = "vc_session"
-        private const val NOTIFICATION_ID = 1
     }
 }

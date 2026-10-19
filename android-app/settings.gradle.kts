@@ -9,7 +9,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://maven.pkg.github.com/RikkaApps/Shizuku") 
+        maven("https://api.xposed.info/")
     }
 }
 

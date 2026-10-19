@@ -1,400 +1,385 @@
+"""Mobile Bridge v1: authenticated WebSocket audio/control + HTTP media jobs."""
 from __future__ import annotations
-
 import argparse
 import asyncio
+import base64
 import contextlib
+import json
 import secrets
-import socket
 import sys
-import threading
 import time
-from collections import deque
+import uuid
+import wave
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
-import websockets
+from aiohttp import web, WSMsgType
 
-from . import __version__, config, protocol
-from .engine_dsp import DspVoiceEngine
+from .catalog import Catalog, read_json
+from .engine_rvc import RvcEngine, PassthroughEngine
+from .media import Mixer, decode
 
-
-def local_ip() -> str:
-    """默认出口那张网卡的地址。"""
-    with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as s:
-        s.connect(("223.5.5.5", 80))
-        return s.getsockname()[0]
+RATE = 48000
+FRAME = 960
+PROTOCOL = 1
 
 
-# 家用/办公局域网真正会用到的三段。手机要连的一定是其中之一。
-_PRIVATE_PREFIXES = ("192.168.", "10.")
-
-
-def _is_lan(ip: str) -> bool:
-    if ip.startswith(_PRIVATE_PREFIXES):
-        return True
-    # 172.16.0.0/12
-    if ip.startswith("172."):
-        try:
-            second = int(ip.split(".")[1])
-        except (IndexError, ValueError):
-            return False
-        return 16 <= second <= 31
-    return False
-
-
-def lan_addresses() -> list[str]:
-    """本机所有可能被手机连上的 IPv4 地址，按「像局域网」排在前面。
-
-    只报一个地址是不够的。`local_ip()` 拿的是「默认路由那张网卡」，装了
-    VPN、Docker、虚拟机、或者用 USB 网络共享的机器上，那张网卡往往不是手机
-    能连到的那张 —— 实测在一台开着代理的 Mac 上它给出的是 198.18.0.1，
-    属于 benchmark 专用段，手机怎么填都连不上。而用户唯一的线索就是这行字。
-
-    所以把候选全列出来，局域网段的排前面，让用户自己认哪个是他家的网段；
-    默认出口那个单独标一下，作为「先试这个」的提示。
-    """
-    found: list[str] = []
+@web.middleware
+async def authentication(request, handler):
+    server = request.app["bridge"]
+    if not secrets.compare_digest(request.headers.get("Authorization", ""), "Bearer " + server.token):
+        raise web.HTTPUnauthorized()
     try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if ip not in found and not ip.startswith("127."):
-                found.append(ip)
-    except socket.gaierror:
-        pass
-    try:
-        ip = local_ip()
-        if ip not in found:
-            found.append(ip)
-    except OSError:
-        pass
-    found.sort(key=lambda x: (not _is_lan(x), x))
-    return found
-
-
-class AudioRing:
-    def __init__(self, capacity: int):
-        self.buf = np.zeros(capacity, dtype=np.float32)
-        self.cap = capacity
-        self.w = 0
-        self.r = 0
-        self.lock = threading.Lock()
-
-    def write(self, data: np.ndarray) -> int:
-        n = len(data)
-        dropped = 0
-        with self.lock:
-            avail = (self.w - self.r) % self.cap
-            free = self.cap - 1 - avail
-            if n > free:
-                drop = n - free
-                dropped = drop
-                self.r = (self.r + drop) % self.cap
-            end = (self.w + n) % self.cap
-            if end >= self.w:
-                self.buf[self.w:end] = data[: end - self.w]
-            else:
-                self.buf[self.w :] = data[: self.cap - self.w]
-                self.buf[:end] = data[self.cap - self.w :]
-            self.w = end
-        return dropped
-
-    def read(self, n: int) -> np.ndarray | None:
-        with self.lock:
-            avail = (self.w - self.r) % self.cap
-            if avail < n:
-                return None
-            out = np.empty(n, dtype=np.float32)
-            end = (self.r + n) % self.cap
-            if end >= self.r:
-                out[:] = self.buf[self.r : end]
-            else:
-                out[: self.cap - self.r] = self.buf[self.r :]
-                out[self.cap - self.r :] = self.buf[:end]
-            self.r = end
-            return out
-
-    def clear(self) -> None:
-        with self.lock:
-            self.w = 0
-            self.r = 0
-
-    def available(self) -> int:
-        with self.lock:
-            return (self.w - self.r) % self.cap
+        return await handler(request)
+    except (KeyError, ValueError) as exc:
+        raise web.HTTPBadRequest(text=str(exc))
 
 
 class BridgeServer:
-    def __init__(self, args):
-        self.control_port = args.control_port
-        self.data_port = args.data_port
-        self.block_samples = config.SAMPLE_RATE * args.block_ms // 1000
-        self.block_ms = args.block_ms
-        self.token = (args.token or config.generate_token()).upper()
-        self.session = secrets.randbits(31)
-        self.engine = DspVoiceEngine(config.SAMPLE_RATE)
-        self.state = "idle"
-        self.ring = AudioRing(config.ring_capacity())
-        self.out_queue: deque[tuple[int, bytes]] = deque(maxlen=64)
-        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.udp.bind(("0.0.0.0", self.data_port))
-        self.udp.settimeout(0.05)
-        self.udp_peer: tuple[str, int] | None = None
-        self.in_seq = -1
-        self.out_seq = 0
-        self.received = 0
+    def __init__(self, root, token=None, diagnostic=False, output_device=None, work=None):
+        self.catalog = Catalog(root)
+        self.token = token or secrets.token_hex(8).upper()
+        self.diagnostic = diagnostic
+        self.engine = PassthroughEngine() if diagnostic else RvcEngine(self.catalog)
+        self.mixer = Mixer()
+        self.work = Path(work or self.catalog.root / "User_Data/mobile").resolve()
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rvc-mobile")
+        self.owner = None
+        self.running = False
+        self.input = asyncio.Queue(maxsize=100)
+        self.pending = np.zeros(0, dtype=np.float32)
+        self.output_pending = np.zeros(0, dtype=np.float32)
+        self.generation = 0
+        self.proc_ms = 0.0
         self.drops = 0
-        self.underruns = 0
-        self.proc_ms_ema = 0.0
-        self.running = True
-        self.loop: asyncio.AbstractEventLoop | None = None
-        self.clients: set = set()
+        self.jobs = {}
+        self.tasks = set()
+        self.output_device = output_device
+        self.output = None
+        self.last_audio = time.monotonic()
 
-    def status_payload(self) -> dict:
-        ring_ms = self.ring.available() * 1000.0 / config.SAMPLE_RATE
-        return {
-            "type": "status",
-            "state": self.state,
-            "ring_ms": round(ring_ms, 1),
-            "proc_ms": round(self.proc_ms_ema, 2),
-            "underruns": self.underruns,
-            "drops": self.drops,
-            "received": self.received,
-        }
+    async def compute(self, fn, *args):
+        return await asyncio.get_running_loop().run_in_executor(self.executor, fn, *args)
 
-    def udp_thread(self) -> None:
-        while self.running:
-            try:
-                data, addr = self.udp.recvfrom(65536)
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            pkt = _unpack_safe(data)
-            if pkt is None:
-                continue
-            pkt_type, seq, session, ts_ms, payload = pkt
-            if session != self.session:
-                continue
-            if pkt_type == protocol.PKT_AUDIO_IN:
-                if self.udp_peer is None:
-                    self.udp_peer = addr
-                elif addr != self.udp_peer:
-                    continue
-                if seq < 0 or (self.in_seq >= 0 and seq > self.in_seq):
-                    gap = seq - self.in_seq - 1 if self.in_seq >= 0 else 0
-                    self.drops += gap
-                    self.in_seq = seq
-                pcm = np.frombuffer(payload, dtype=np.int16).astype(np.float32) / 32768.0
-                self.ring.write(pcm)
-                self.received += 1
-            elif pkt_type == protocol.PKT_PING:
-                resp = _pack_safe(protocol.PKT_PONG, 0, self.session, ts_ms, b"")
-                if resp:
-                    self.udp.sendto(resp, addr)
+    def app(self):
+        app = web.Application(middlewares=[authentication], client_max_size=64*1024*1024)
+        app["bridge"] = self
+        app.router.add_get("/v1/ws", self.websocket)
+        app.router.add_post("/v1/uploads", self.upload)
+        app.router.add_post("/v1/jobs", self.create_job)
+        app.router.add_get("/v1/jobs/{id}", self.job_status)
+        app.router.add_delete("/v1/jobs/{id}", self.cancel_job)
+        app.router.add_get("/v1/files/{name}", self.download)
+        app.on_startup.append(self.startup)
+        app.on_cleanup.append(self.cleanup)
+        return app
 
-    def processing_thread(self) -> None:
-        next_t = time.monotonic()
-        while self.running:
-            next_t += self.block_ms / 1000.0
-            now = time.monotonic()
-            delay = next_t - now
-            if delay > 0:
-                time.sleep(delay)
-            else:
-                next_t = now
-            if self.state != "running":
-                self.ring.clear()
-                time.sleep(0.02)
-                continue
-            block = self.ring.read(self.block_samples)
-            if block is None:
-                self.underruns += 1
-                block = np.zeros(self.block_samples, dtype=np.float32)
-            t0 = time.perf_counter()
-            out = self.engine.process(block)
-            dt = (time.perf_counter() - t0) * 1000.0
-            self.proc_ms_ema = 0.9 * self.proc_ms_ema + 0.1 * dt
-            self.emit_frames(out)
+    async def startup(self, app):
+        if self.output_device:
+            import sounddevice as sd
+            self.output = sd.OutputStream(samplerate=RATE, channels=1, dtype="float32",
+                                          device=self.output_device)
+            self.output.start()
+        self.tasks.update((asyncio.create_task(self.audio_loop()), asyncio.create_task(self.status_loop())))
 
-    def emit_frames(self, out: np.ndarray) -> None:
-        peer = self.udp_peer
-        if peer is None:
-            return
-        f = config.SAMPLES_PER_FRAME
-        total = len(out) // f
-        for k in range(total):
-            chunk = out[k * f : (k + 1) * f]
-            payload = np.clip(chunk * 32767.0, -32768, 32767).astype(np.int16).tobytes()
-            pkt = _pack_safe(
-                protocol.PKT_AUDIO_OUT, self.out_seq & 0xFFFFFFFF, self.session, 0, payload
-            )
-            if pkt:
-                with contextlib.suppress(OSError):
-                    self.udp.sendto(pkt, peer)
-                self.out_seq += 1
+    async def cleanup(self, app):
+        self.running = False
+        for job in self.jobs.values():
+            job["cancel"] = True
+        for task in self.tasks:
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+        self.executor.shutdown(wait=True, cancel_futures=True)
+        if self.output:
+            self.output.stop()
+            self.output.close()
 
-    async def ws_handler(self, ws) -> None:
-        peer = str(ws.remote_address)
-        hello = await asyncio.wait_for(ws.recv(), timeout=10)
-        msg = _json_loads(hello)
-        if not msg or msg.get("type") != "hello" or msg.get("token", "").upper() != self.token:
-            await ws.close(code=4001, reason="配对码不正确")
-            return
-        self.clients.add(ws)
-        device = str(msg.get("device_name") or "未知设备")
-        print(f"[连接] 设备已连接：{device}（{peer}）")
+    def clear_audio(self):
+        self.generation += 1
+        self.pending = np.zeros(0, dtype=np.float32)
+        self.output_pending = np.zeros(0, dtype=np.float32)
+        while not self.input.empty():
+            self.input.get_nowait()
+
+    def snapshot(self):
+        return {"type": "status", "running": self.running, "voice": self.engine.voice_id,
+                "profile": self.engine.profile, "proc_ms": round(self.proc_ms, 1),
+                "buffer_ms": self.input.qsize()*20, "drops": self.drops,
+                "tracks": self.mixer.status(), "diagnostic": self.diagnostic,
+                "settings": {k: self.engine.settings.get(k) for k in
+                             ("pitch", "formant", "index_rate", "out_gain_db", "block_time")}}
+
+    async def websocket(self, request):
+        ws = web.WebSocketResponse(heartbeat=15, max_msg_size=8192)
+        await ws.prepare(request)
+        if self.owner is not None:
+            await ws.send_json({"type": "error", "code": "busy"})
+            await ws.close()
+            return ws
+        self.owner = ws
+        self.last_audio = time.monotonic()
+        await ws.send_json({"type": "welcome", "protocol": PROTOCOL, "sample_rate": RATE,
+                            "frame_samples": FRAME, "voices": self.catalog.voices(),
+                            "clips": self.catalog.audio(), "diagnostic": self.diagnostic,
+                            "desktop_version": read_json(self.catalog.root / "app/package.json").get("version", "")})
         try:
-            await ws.send(_dumps({
-                "type": "welcome",
-                "server_version": __version__,
-                "session": self.session,
-                "sample_rate": config.SAMPLE_RATE,
-                "frame_samples": config.SAMPLES_PER_FRAME,
-                "frame_ms": config.FRAME_MS,
-                "block_ms": self.block_ms,
-                "state": self.state,
-                "voices": self.engine.voices_payload(),
-            }))
-            async for raw in ws:
-                m = _json_loads(raw)
-                if not m:
-                    continue
-                reply = await self.handle_command(m, ws)
-                if reply:
-                    await ws.send(_dumps(reply))
-        except (websockets.ConnectionClosed, asyncio.TimeoutError):
-            pass
+            async for msg in ws:
+                if msg.type == WSMsgType.BINARY:
+                    if len(msg.data) != FRAME*2:
+                        continue
+                    self.last_audio = time.monotonic()
+                    if self.running:
+                        if self.input.full():
+                            self.input.get_nowait()
+                            self.drops += 1
+                        self.input.put_nowait(np.frombuffer(msg.data, dtype="<i2").astype(np.float32)/32768)
+                elif msg.type == WSMsgType.TEXT:
+                    try:
+                        command = json.loads(msg.data)
+                        reply = await self.command(command)
+                        await ws.send_json(reply | {"request_id": command.get("request_id")})
+                    except Exception as exc:
+                        await ws.send_json({"type": "error", "code": str(exc)})
         finally:
-            self.clients.discard(ws)
-            if not self.clients:
-                self.state = "idle"
-                self.udp_peer = None
-                self.ring.clear()
-                print("[连接] 设备已断开")
+            self.running = False
+            self.clear_audio()
+            self.mixer.control("", "stop_all")
+            self.owner = None
+        return ws
 
-    async def handle_command(self, m: dict, ws=None) -> dict | None:
-        t = m.get("type")
-        if t == "ping":
-            return {"type": "pong", "t": m.get("t")}
-        if t == "set_voice":
-            ok = self.engine.set_voice(str(m.get("voice")))
-            return {"type": "voice_changed", "ok": ok, "voice": self.engine.voice_id}
-        if t == "start":
-            self.ring.clear()
-            self.state = "running"
-            print("[运行] 实时变声已开启")
-            return {"type": "started", "state": self.state}
-        if t == "stop":
-            self.state = "idle"
-            print("[运行] 实时变声已停止")
-            return {"type": "stopped", "state": self.state}
-        if t == "udp_bind":
-            port = int(m.get("port") or 0)
-            ip = ws_ip(getattr(ws, "remote_address", None)) if ws is not None else ""
-            if port > 0 and ip:
-                self.udp_peer = (ip, port)
-            return {"type": "udp_bound", "ok": self.udp_peer is not None}
-        return {"type": "error", "code": "unknown_command"}
-
-    async def status_task(self) -> None:
-        while self.running:
-            await asyncio.sleep(1.0)
-            for ws in list(self.clients):
-                with contextlib.suppress(Exception):
-                    await ws.send(_dumps(self.status_payload()))
-
-    async def serve(self) -> None:
-        self.loop = asyncio.get_running_loop()
-        threads = [
-            threading.Thread(target=self.udp_thread, daemon=True),
-            threading.Thread(target=self.processing_thread, daemon=True),
-        ]
-        for th in threads:
-            th.start()
-        async with websockets.serve(self.ws_handler, "0.0.0.0", self.control_port):
-            st = asyncio.create_task(self.status_task())
+    async def command(self, m):
+        op = m["type"]
+        if op == "refresh":
+            await self.compute(self.catalog.refresh)
+            return {"type": "catalog", "voices": self.catalog.voices(), "clips": self.catalog.audio()}
+        if op in ("select", "settings", "start") and any(j["state"] in ("queued", "running") for j in self.jobs.values()):
+            raise ValueError("conversion_busy")
+        if op == "select":
+            if self.diagnostic:
+                raise ValueError("diagnostic_mode")
+            was_running = self.running
+            self.running = False
+            self.clear_audio()
             try:
-                default_ip = local_ip()
-            except OSError:
-                default_ip = ""
-            addrs = lan_addresses()
-            print("=" * 56)
-            print(f"RVC Fabric Mobile 桥接服务 v{__version__}")
-            if not addrs:
-                print("本机地址：查不到（请手动确认这台电脑的局域网 IP）")
-            elif len(addrs) == 1:
-                print(f"本机地址：{addrs[0]}")
+                await self.compute(self.engine.select, m["voice"], m.get("profile", ""), {})
+            finally:
+                self.running = was_running and self.engine.stream is not None
+            return self.snapshot()
+        if op == "settings":
+            if self.diagnostic:
+                return self.snapshot()
+            ranges = {"pitch": (-24, 24), "formant": (-12, 12), "index_rate": (0, 1),
+                      "out_gain_db": (-30, 12), "block_time": (0.06, 1.5)}
+            patch = {}
+            for k, value in m.get("patch", {}).items():
+                if k not in ranges or not np.isfinite(float(value)):
+                    raise ValueError("invalid_setting")
+                low, high = ranges[k]
+                patch[k] = max(low, min(high, float(value)))
+            was_running = self.running
+            self.running = False
+            self.clear_audio()
+            try:
+                await self.compute(self.engine.select, self.engine.voice_id, self.engine.profile,
+                                   self.engine.settings | patch)
+            finally:
+                self.running = was_running
+            return self.snapshot()
+        if op == "start":
+            if not self.engine.voice_id:
+                raise ValueError("select_voice_first")
+            await self.compute(self.engine.reset)
+            self.clear_audio()
+            self.running = True
+            self.last_audio = time.monotonic()
+        elif op == "stop":
+            self.running = False
+            self.clear_audio()
+        elif op == "play":
+            clip = self.catalog.clips[m["id"]]
+            pcm = await self.compute(decode, Path(clip["path"]), RATE, self.catalog.root)
+            start = int(float(clip.get("start") or 0)*RATE)
+            end = int(float(clip["end"])*RATE) if clip.get("end") is not None else len(pcm)
+            self.mixer.play(m["id"], pcm[start:end], float(clip.get("volume") or 1),
+                            bool(clip.get("looped")))
+        elif op == "clip":
+            self.mixer.control(m.get("id", ""), m["action"], m.get("value"))
+        elif op == "master_gain":
+            self.mixer.gain = max(0, min(2, float(m["value"])))
+        elif op != "ping":
+            raise ValueError("unknown_command")
+        return self.snapshot()
+
+    async def audio_loop(self):
+        while True:
+            mic = np.zeros(FRAME, dtype=np.float32)
+            generation = self.generation
+            if self.running:
+                try:
+                    block = await asyncio.wait_for(self.input.get(), timeout=0.1)
+                except asyncio.TimeoutError:
+                    if time.monotonic()-self.last_audio > 2:
+                        self.running = False
+                        self.clear_audio()
+                    await asyncio.sleep(0.01)
+                    continue
+                self.pending = np.concatenate((self.pending, block))
+                n = self.engine.block_samples
+                if len(self.pending) < n:
+                    continue
+                samples, self.pending = self.pending[:n], self.pending[n:]
+                t0 = time.perf_counter()
+                try:
+                    mic = await self.compute(self.engine.process, samples)
+                except Exception as exc:
+                    self.running = False
+                    self.clear_audio()
+                    if self.owner is not None and not self.owner.closed:
+                        await self.owner.send_json({"type": "error", "code": str(exc)})
+                    continue
+                self.proc_ms = (time.perf_counter()-t0)*1000
+                if generation != self.generation:
+                    continue
             else:
-                print("本机地址（多张网卡，填手机和电脑在同一网段的那个）：")
-                for ip in addrs:
-                    mark = "  ← 默认出口" if ip == default_ip else ""
-                    print(f"    {ip}{mark}")
-            print(f"控制端口：{self.control_port}（WebSocket）")
-            print(f"数据端口：{self.data_port}（UDP）")
-            print(f"配对码：{self.token}")
-            print("请在手机 App 中输入以上地址与配对码完成连接。")
-            print("=" * 56)
-            await asyncio.Future()
+                await asyncio.sleep(0.02)
+            # A full inference block is retained; packetization never trims its prefix.
+            self.output_pending = np.concatenate((self.output_pending, mic))
+            complete = len(self.output_pending) // FRAME * FRAME
+            frames = self.output_pending[:complete]
+            self.output_pending = self.output_pending[complete:]
+            for offset in range(0, len(frames), FRAME):
+                if generation != self.generation:
+                    break
+                chunk = frames[offset:offset+FRAME]
+                mixed = self.mixer.mix(chunk)
+                if self.owner is not None and not self.owner.closed:
+                    await self.owner.send_bytes((mixed*32767).astype("<i2").tobytes())
+                if self.output:
+                    await asyncio.to_thread(self.output.write, mixed.reshape(-1, 1))
+
+    async def status_loop(self):
+        while True:
+            await asyncio.sleep(1)
+            if self.owner is not None and not self.owner.closed:
+                await self.owner.send_json(self.snapshot())
+
+    async def upload(self, request):
+        name = uuid.uuid4().hex + ".input"
+        path = self.work / name
+        count = 0
+        try:
+            with path.open("wb") as out:
+                async for chunk in request.content.iter_chunked(65536):
+                    count += len(chunk)
+                    if count > 64*1024*1024:
+                        raise web.HTTPRequestEntityTooLarge(max_size=64*1024*1024, actual_size=count)
+                    out.write(chunk)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return web.json_response({"file": name})
+
+    async def create_job(self, request):
+        if self.diagnostic:
+            raise web.HTTPBadRequest(text="rvc_required")
+        m = await request.json()
+        name = m["file"]
+        if Path(name).name != name or not name.endswith(".input") or not (self.work/name).is_file():
+            raise ValueError("unknown_upload")
+        voices = m["voices"]
+        if not 1 <= len(voices) <= 8 or any(v not in self.catalog.models for v in voices):
+            raise ValueError("invalid_voices")
+        pitch = float(m.get("pitch", 0))
+        if not np.isfinite(pitch) or not -24 <= pitch <= 24:
+            raise ValueError("invalid_pitch")
+        if any(j["state"] in ("queued", "running") for j in self.jobs.values()):
+            raise web.HTTPConflict(text="job_busy")
+        key = uuid.uuid4().hex
+        job = {"id": key, "state": "queued", "results": [], "progress": 0,
+               "cancel": False, "error": ""}
+        self.jobs[key] = job
+        task = asyncio.create_task(self.convert(job, self.work/name, voices, pitch))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return web.json_response({"id": key})
+
+    async def convert(self, job, source, voices, pitch):
+        previous = (self.engine.voice_id, self.engine.profile, self.engine.settings.copy())
+        was_running = self.running
+        self.running = False
+        self.clear_audio()
+        job["state"] = "running"
+        try:
+            pcm = await self.compute(decode, source, RATE, self.catalog.root)
+            original = job["id"] + "-original.wav"
+            self.write_wav(self.work/original, pcm)
+            job["original"] = original
+            for i, voice in enumerate(voices):
+                if job["cancel"]:
+                    break
+                await self.compute(self.engine.select, voice, "", {"pitch": pitch})
+                n = self.engine.block_samples
+                parts = []
+                for offset in range(0, len(pcm), n):
+                    if job["cancel"]:
+                        break
+                    block = np.pad(pcm[offset:offset+n], (0, max(0, n-len(pcm[offset:offset+n]))))
+                    parts.append(await self.compute(self.engine.process, block))
+                    job["progress"] = round((i + min(1, (offset+n)/max(1, len(pcm)))) / len(voices), 3)
+                if job["cancel"]:
+                    break
+                name = job["id"] + "-" + voice + ".wav"
+                self.write_wav(self.work/name, np.concatenate(parts)[:len(pcm)] if parts else pcm)
+                job["results"].append({"voice": voice, "name": self.catalog.models[voice]["name"], "file": name})
+            job["state"] = "cancelled" if job["cancel"] else "done"
+        except Exception as exc:
+            job.update(state="error", error=str(exc))
+        finally:
+            try:
+                if previous[0]:
+                    await self.compute(self.engine.select, *previous)
+                self.running = was_running and bool(previous[0])
+                self.clear_audio()
+            except Exception as exc:
+                job["restore_error"] = str(exc)
+
+    @staticmethod
+    def write_wav(path, pcm):
+        with wave.open(str(path), "wb") as out:
+            out.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+            out.writeframes((np.clip(pcm, -1, 1)*32767).astype("<i2").tobytes())
+
+    async def job_status(self, request):
+        return web.json_response(self.jobs[request.match_info["id"]])
+
+    async def cancel_job(self, request):
+        self.jobs[request.match_info["id"]]["cancel"] = True
+        return web.json_response({"ok": True})
+
+    async def download(self, request):
+        name = request.match_info["name"]
+        allowed = {j.get("original") for j in self.jobs.values()}
+        allowed.update(r["file"] for j in self.jobs.values() for r in j["results"])
+        if name not in allowed or Path(name).name != name:
+            raise web.HTTPNotFound()
+        return web.FileResponse(self.work/name)
 
 
-def _unpack_safe(data: bytes):
-    from .protocol import unpack_packet
-
-    try:
-        return unpack_packet(data)
-    except Exception:
-        return None
-
-
-def _pack_safe(*a):
-    from .protocol import pack_packet
-
-    try:
-        return pack_packet(*a)
-    except Exception:
-        return None
-
-
-def _json_loads(raw):
-    import json
-
-    try:
-        return json.loads(raw)
-    except Exception:
-        return None
-
-
-def _dumps(obj) -> str:
-    import json
-
-    return json.dumps(obj, ensure_ascii=False)
-
-
-def ws_ip(remote) -> str:
-    if isinstance(remote, (tuple, list)) and remote:
-        return str(remote[0])
-    return ""
-
-
-def parse_args(argv=None):
-    p = argparse.ArgumentParser(prog="pc_bridge", description="RVC Fabric Mobile 桥接服务")
-    p.add_argument("--control-port", type=int, default=config.CONTROL_PORT)
-    p.add_argument("--data-port", type=int, default=config.DATA_PORT)
-    p.add_argument("--block-ms", type=int, default=config.BLOCK_MS)
-    p.add_argument("--token", type=str, default=None, help="指定固定配对码（默认随机生成）")
-    p.add_argument("--engine", choices=["dsp"], default="dsp")
-    return p.parse_args(argv)
-
-
-def main(argv=None) -> int:
-    args = parse_args(argv)
-    server = BridgeServer(args)
-    try:
-        asyncio.run(server.serve())
-    except KeyboardInterrupt:
-        server.running = False
-        print("\n[退出] 服务已停止")
-    return 0
+def main():
+    parser = argparse.ArgumentParser(description="RVC Fabric Mobile Bridge v1")
+    parser.add_argument("--root", type=Path, required=True, help="RVC Fabric desktop directory")
+    parser.add_argument("--token")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument("--diagnostic", action="store_true", help="raw audio only, no RVC")
+    parser.add_argument("--output-device", help="optional exact PC output device name")
+    args = parser.parse_args()
+    server = BridgeServer(args.root, args.token, args.diagnostic, args.output_device)
+    print("Mobile Bridge v1 | port:", args.port, "| pairing code:", server.token, flush=True)
+    web.run_app(server.app(), host=args.host, port=args.port)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

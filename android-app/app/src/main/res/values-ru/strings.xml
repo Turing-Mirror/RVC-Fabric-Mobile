@@ -4,11 +4,8 @@
 
     <string name="app_name">RVC Fabric Mobile</string>
 
-    <string name="connection_title">Подключение к компьютеру</string>
     <string name="server_address_label">Адрес компьютера</string>
-    <string name="server_address_hint">например, 192.168.1.100</string>
     <string name="pairing_code_label">Код сопряжения</string>
-    <string name="pairing_code_hint">Показан в окне службы на компьютере</string>
     <string name="action_connect">Подключиться</string>
     <string name="action_disconnect">Отключиться</string>
     <string name="action_start">Начать изменение голоса</string>
@@ -23,20 +20,41 @@
     <string name="voice_title">Голос</string>
     <string name="latency_title">Задержка канала</string>
     <string name="latency_detail">%1$s: обработка %2$s мс, буфер %3$s мс</string>
-    <string name="status_underrun">Высокая нагрузка на обработку, возможны короткие пропадания звука</string>
 
-    <string name="error_connect_failed">Не удаётся подключиться к компьютеру. Убедитесь, что служба на нём запущена и оба устройства находятся в одной сети.</string>
-    <string name="error_pairing_code">Неверный код сопряжения. Проверьте код, показанный в окне на компьютере.</string>
-    <string name="error_disconnected">Соединение потеряно. Проверьте сеть и подключитесь снова.</string>
-    <string name="error_permission_microphone">Для записи звука нужен доступ к микрофону. Разрешите его в настройках системы.</string>
 
-    <string name="shizuku_title">Виртуальный микрофон (экспериментально)</string>
-    <string name="shizuku_description">После включения другие приложения смогут воспринимать звук этого приложения как вход микрофона. Функция работает через Shizuku; при первом запуске нужно пройти мастер выдачи прав.</string>
-    <string name="shizuku_action_setup">Открыть мастер настройки</string>
 
     <!-- 以下场景允许适度轻松：关注引导与遥测授权 -->
-    <string name="telemetry_request">Помогите нам стать лучше: отправляются только анонимная статистика и отчёты о сбоях, содержимое вашего голоса — никогда. Присоединяйтесь, если хотите!</string>
-    <string name="telemetry_accept">Присоединиться</string>
-    <string name="telemetry_decline">Не сейчас</string>
-    <string name="follow_request">Если вам понравилось, подпишитесь на наше сообщество, чтобы узнавать новости.</string>
+    <string name="mobile_pitch">Высота: %1$d</string>
+    <string name="mobile_gain">Громкость: %1$d дБ</string>
+    <string name="mobile_monitor">Прослушивание в наушниках</string>
+    <string name="mobile_refresh">Обновить библиотеку</string>
+    <string name="mobile_conversion">Запись и преобразование</string>
+    <string name="mobile_choose">Выбрать аудио</string>
+    <string name="mobile_record_stop">Завершить запись</string>
+    <string name="mobile_record">Записать</string>
+    <string name="mobile_convert">Преобразовать выбранные голоса</string>
+    <string name="mobile_job">%1$s · %2$d%%</string>
+    <string name="mobile_cancel">Отмена</string>
+    <string name="mobile_original">Слушать оригинал</string>
+    <string name="mobile_listen">Слушать</string>
+    <string name="mobile_share">Сохранить или поделиться</string>
+    <string name="mobile_clips">Аудиоклипы</string>
+    <string name="mobile_pause">Пауза / продолжить</string>
+    <string name="mobile_loop">Переключить повтор</string>
+    <string name="mobile_stop">Остановить</string>
+    <string name="mobile_stop_all">Остановить всё</string>
+    <string name="mobile_root">Микрофон root</string>
+    <string name="mobile_root_help">Включите модуль в LSPosed для выбранных приложений, включите этот переключатель, подключитесь к ПК и перезапустите целевое приложение. Shizuku не нужен.</string>
+    <string name="mobile_targets">Пакеты целевых приложений через запятую</string>
+    <string name="mobile_save">Сохранить</string>
+    <string name="mobile_shizuku">Микрофон Shizuku</string>
+    <string name="mobile_shizuku_help">Root не требуется. Нужны Android 13 или новее и запущенный Shizuku. Поддерживает режимы голосовой связи, распознавания и камеры, разрешённые устройством. Используйте этот путь либо LSPosed root.</string>
+    <string name="mobile_permission_error">Разрешите доступ к микрофону и Shizuku, затем повторите попытку.</string>
+    <string name="mobile_injection_error">Не удалось включить ввод микрофона. Проверьте разрешения и совместимость.</string>
+    <string name="mobile_connection_error">Нет соединения. Проверьте адрес ПК, код сопряжения и сеть.</string>
+    <string name="mobile_operation_error">Ошибка операции. Проверьте соединение и повторите попытку.</string>
+    <string name="mobile_job_running">Преобразование</string>
+    <string name="mobile_job_done">Завершено</string>
+    <string name="mobile_job_cancelled">Отменено</string>
+    <string name="mobile_job_waiting">Готово</string>
 </resources>

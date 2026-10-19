@@ -1,0 +1,144 @@
+from __future__ import annotations
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+import numpy as np
+from aiohttp import ClientSession, web
+from pc_bridge.server import BridgeServer, FRAME
+from pc_bridge.catalog import Catalog
+from pc_bridge.media import Mixer
+
+
+class Libraries(unittest.TestCase):
+    def test_desktop_profiles_and_index_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "User_Data/models/test"
+            (folder / "profiles").mkdir(parents=True)
+            (folder / "test.pth").touch()
+            (folder / "a.index").touch()
+            (folder / "profiles/custom.tmvp").write_text(json.dumps({"name": "Custom", "voice": {"pitch": 7}, "perf": {"block_time": 0.58}}))
+            (folder / "config.json").write_text(json.dumps({"name": "Test", "active_profile": "custom"}))
+            catalog = Catalog(root)
+            voice = catalog.voices()[0]
+            self.assertEqual(voice["name"], "Test")
+            self.assertTrue(catalog.models[voice["id"]]["index"].endswith("a.index"))
+            self.assertEqual(catalog.settings(voice["id"])["pitch"], 7)
+            self.assertEqual(catalog.settings(voice["id"])["block_time"], 0.58)
+            with self.assertRaises(ValueError): catalog.settings(voice["id"], "../escape")
+
+    def test_mixing_pause_seek_loop_and_stop(self):
+        mixer = Mixer()
+        mixer.play("one", np.array([0.1, 0.2], dtype=np.float32), loop=True)
+        np.testing.assert_allclose(mixer.mix(np.zeros(5)), [0.1,0.2,0.1,0.2,0.1])
+        mixer.control("one", "pause", True)
+        np.testing.assert_array_equal(mixer.mix(np.zeros(5)), np.zeros(5))
+        mixer.control("one", "seek", 0)
+        mixer.control("one", "pause", False)
+        mixer.control("one", "loop", False)
+        np.testing.assert_allclose(mixer.mix(np.zeros(3)), [0.1,0.2,0])
+        self.assertEqual(mixer.status(), [])
+
+
+class Transport(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.server = BridgeServer(Path(self.tmp.name), "TEST", True)
+        self.runner = web.AppRunner(self.server.app())
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, "127.0.0.1", 0)
+        await site.start()
+        self.url = "http://127.0.0.1:" + str(site._server.sockets[0].getsockname()[1])
+        self.http = ClientSession(headers={"Authorization": "Bearer TEST"})
+
+    async def asyncTearDown(self):
+        await self.http.close()
+        await self.runner.cleanup()
+        self.tmp.cleanup()
+
+    async def test_auth_audio_roundtrip_and_disconnect(self):
+        async with ClientSession() as outsider:
+            async with outsider.get(self.url+"/v1/jobs/missing") as r:
+                self.assertEqual(r.status, 401)
+        async with self.http.ws_connect(self.url+"/v1/ws") as ws:
+            self.assertEqual((await ws.receive_json())["protocol"], 1)
+            await ws.send_json({"type": "start"})
+            while True:
+                message = await ws.receive()
+                if message.type == 1 and json.loads(message.data).get("running"): break
+            samples = np.arange(FRAME, dtype="<i2")
+            for _ in range(13): await ws.send_bytes(samples.tobytes())
+            output = []
+            for _ in range(30):
+                m = await asyncio.wait_for(ws.receive(), 2)
+                if m.type == 2:
+                    output.append(np.frombuffer(m.data, dtype="<i2"))
+                    if len(output) == 13: break
+            self.assertEqual(len(output), 13)
+            self.assertGreater(max(int(a.max()) for a in output), 900)
+        await asyncio.sleep(.05)
+        self.assertFalse(self.server.running)
+
+    async def test_upload_file_access_and_single_owner(self):
+        async with self.http.post(self.url+"/v1/uploads", data=b"audio") as r:
+            name = (await r.json())["file"]
+        async with self.http.get(self.url+"/v1/files/"+name) as r:
+            self.assertEqual(r.status, 404)
+        async with self.http.ws_connect(self.url+"/v1/ws") as first:
+            await first.receive_json()
+            async with self.http.ws_connect(self.url+"/v1/ws") as second:
+                self.assertEqual((await second.receive_json())["code"], "busy")
+
+    async def test_fractional_network_frames_keep_exact_audio_length(self):
+        async with self.http.ws_connect(self.url+"/v1/ws") as ws:
+            await ws.receive_json()
+            await ws.send_json({"type": "start"})
+            while True:
+                event = await ws.receive()
+                if event.type == 1 and json.loads(event.data).get("running"): break
+            for _ in range(26):
+                await ws.send_bytes(np.full(FRAME, 1000, dtype="<i2").tobytes())
+            received = []
+            for _ in range(40):
+                event = await asyncio.wait_for(ws.receive(), 2)
+                if event.type == 2:
+                    pcm = np.frombuffer(event.data, dtype="<i2")
+                    if pcm.max() > 100: received.append(pcm)
+                    if len(received) == 25: break
+            self.assertEqual(sum(map(len, received)), 24000)
+            self.assertTrue(all(np.all(chunk >= 998) for chunk in received))
+
+    async def test_conversion_cancellation_and_voice_restore(self):
+        class FakeEngine:
+            voice_id = "a"
+            profile = "custom"
+            settings = {"pitch": 3}
+            block_samples = 12000
+            stream = True
+            def select(self, voice, profile="", patch=None):
+                self.voice_id, self.profile, self.settings = voice, profile, patch or {}
+            def process(self, pcm): return pcm.copy()
+        self.server.diagnostic = False
+        self.server.engine = FakeEngine()
+        self.server.catalog.models = {"a": {"name": "A"}, "b": {"name": "B"}}
+        self.server.running = False
+        from unittest.mock import patch
+        job = {"id": "convert", "state": "queued", "results": [], "progress": 0, "cancel": False}
+        with patch("pc_bridge.server.decode", return_value=np.ones(24000, dtype=np.float32)*.1):
+            await self.server.convert(job, Path(self.tmp.name)/"test.input", ["b"], 7)
+        self.assertEqual(job["state"], "done")
+        self.assertEqual(job["results"][0]["voice"], "b")
+        self.assertEqual(self.server.engine.voice_id, "a")
+        self.assertEqual(self.server.engine.profile, "custom")
+        self.assertEqual(self.server.engine.settings, {"pitch":3})
+        job.update(cancel=True, results=[])
+        with patch("pc_bridge.server.decode", return_value=np.zeros(24000, dtype=np.float32)):
+            await self.server.convert(job, Path(self.tmp.name)/"test.input", ["b"], 0)
+        self.assertEqual(job["state"], "cancelled")
+        self.assertEqual(job["results"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,7 +12,13 @@
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.RvcMobile"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:multiArch="true"
+        android:usesCleartextTraffic="true">
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="RVC Fabric microphone input" />
+        <meta-data android:name="xposedminversion" android:value="82" />
+        <meta-data android:name="xposedscope" android:resource="@array/module_scope" />
 
         <activity
             android:name=".MainActivity"
@@ -29,13 +35,18 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <provider
-            android:name="dev.rikka.shizuku.ShizukuProvider"
+        <provider android:name=".vm.ModuleProvider"
+            android:authorities="${applicationId}.module"
+            android:exported="true" />
+        <provider android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
-            android:multiprocess="false"
-            android:enabled="true"
-            android:exported="true"
+            android:multiprocess="false" android:enabled="true" android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

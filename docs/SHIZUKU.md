@@ -1,6 +1,6 @@
 # Shizuku 虚拟麦克风接入方案（POC-1 调研纪要）
 
-状态：**待真机验证**。本文件汇总候选技术路径与验证步骤，供 `vm/ShizukuVirtualMic.kt` 后续实现参考。
+本文件保留早期调研记录。v1 已新增独立 Shizuku shell 用户服务，并同时保留 Magisk／LSPosed root 路线；当前实现与限制以 [mobile-v1.md](mobile-v1.md) 为准，两种方案均待真机验收。
 
 ## 目标
 
@@ -10,7 +10,7 @@
 
 ### 路径 A：VirtualDeviceManager 虚拟音频（Android 13+，优先验证）
 
-- 依据：`yume-chan/MicInjector` 已验证 Android 13+ 可通过 ADB/shell 权限创建虚拟麦克风设备并路由给任意应用，端到端延迟约 100ms。
+- 依据：`yume-chan/MicInjector` 展示 Android 13+ 的 shell AudioPolicy 注入，仅验证了部分应用及 CAMCORDER 预设；不能据此宣称可路由给任意应用。其约 100ms 数字不是本项目实测。
 - 要点：
   - shell 身份持有创建虚拟设备的权限入口；Shizuku 以 shell uid 运行代码，可复用同一机制。
   - 需要处理采集预设（CAMCORDER / VOICE_COMMUNICATION / DEFAULT）差异，QQ 与游戏多走 VOICE_COMMUNICATION。

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(fabricmic)
+add_library(fabricmic SHARED fabricmic.cpp)
+target_link_libraries(fabricmic android log dl)
+target_compile_options(fabricmic PRIVATE -Wall -Wextra)
+target_link_options(fabricmic PRIVATE "-Wl,-z,max-page-size=16384")

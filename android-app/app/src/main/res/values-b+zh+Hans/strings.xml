@@ -4,11 +4,8 @@
 
     <string name="app_name">RVC Fabric Mobile</string>
 
-    <string name="connection_title">连接电脑</string>
     <string name="server_address_label">电脑地址</string>
-    <string name="server_address_hint">例如 192.168.1.100</string>
     <string name="pairing_code_label">配对码</string>
-    <string name="pairing_code_hint">显示在电脑端服务窗口</string>
     <string name="action_connect">连接</string>
     <string name="action_disconnect">断开连接</string>
     <string name="action_start">开启变声</string>
@@ -23,20 +20,41 @@
     <string name="voice_title">音色</string>
     <string name="latency_title">链路延迟</string>
     <string name="latency_detail">%1$s：处理 %2$s ms，缓冲 %3$s ms</string>
-    <string name="status_underrun">处理负载较高，可能出现短暂停顿</string>
 
-    <string name="error_connect_failed">无法连接到电脑。请确认电脑端服务已启动，且手机与电脑处于同一网络。</string>
-    <string name="error_pairing_code">配对码不正确。请核对电脑端窗口中显示的配对码。</string>
-    <string name="error_disconnected">连接已断开。请检查网络后重新连接。</string>
-    <string name="error_permission_microphone">需要麦克风权限才能采集声音，请在系统设置中允许。</string>
 
-    <string name="shizuku_title">虚拟麦克风（实验功能）</string>
-    <string name="shizuku_description">启用后，其他应用可将本应用的音频识别为麦克风输入。此功能依赖 Shizuku，首次使用需完成授权向导。</string>
-    <string name="shizuku_action_setup">前往设置向导</string>
 
     <!-- 以下场景允许适度轻松：关注引导与遥测授权 -->
-    <string name="telemetry_request">帮我们做得更好：仅上传匿名统计与崩溃报告，绝不包含您的语音内容。愿意的话就加入吧！</string>
-    <string name="telemetry_accept">加入</string>
-    <string name="telemetry_decline">暂不</string>
-    <string name="follow_request">如果觉得好用，欢迎关注我们的社区获取更新动态～</string>
+    <string name="mobile_pitch">音高：%1$d</string>
+    <string name="mobile_gain">音量：%1$d dB</string>
+    <string name="mobile_monitor">耳机监听</string>
+    <string name="mobile_refresh">刷新音色与音频</string>
+    <string name="mobile_conversion">录音与转换</string>
+    <string name="mobile_choose">选择音频</string>
+    <string name="mobile_record_stop">完成录音</string>
+    <string name="mobile_record">录音</string>
+    <string name="mobile_convert">转换所选音色</string>
+    <string name="mobile_job">%1$s · %2$d%%</string>
+    <string name="mobile_cancel">取消</string>
+    <string name="mobile_original">试听原声</string>
+    <string name="mobile_listen">试听</string>
+    <string name="mobile_share">保存或分享</string>
+    <string name="mobile_clips">音频插播</string>
+    <string name="mobile_pause">暂停／继续</string>
+    <string name="mobile_loop">切换循环</string>
+    <string name="mobile_stop">停止</string>
+    <string name="mobile_stop_all">全部停止</string>
+    <string name="mobile_root">Root 麦克风</string>
+    <string name="mobile_root_help">在 LSPosed 中启用模块并勾选目标应用，开启此开关、连接电脑后，重启目标应用。无需 Shizuku。</string>
+    <string name="mobile_targets">目标应用包名，以逗号分隔</string>
+    <string name="mobile_save">保存</string>
+    <string name="mobile_shizuku">Shizuku 麦克风</string>
+    <string name="mobile_shizuku_help">无需 root。需要 Android 13 及以上与已启动的 Shizuku。按设备支持情况接入语音通信、语音识别及相机录音；与 LSPosed root 路线二选一使用。</string>
+    <string name="mobile_permission_error">请允许麦克风及 Shizuku 权限后重试。</string>
+    <string name="mobile_injection_error">无法启用麦克风接入，请检查授权及设备兼容性。</string>
+    <string name="mobile_connection_error">无法连接，请检查电脑地址、配对码及网络。</string>
+    <string name="mobile_operation_error">操作失败，请检查连接后重试。</string>
+    <string name="mobile_job_running">正在转换</string>
+    <string name="mobile_job_done">已完成</string>
+    <string name="mobile_job_cancelled">已取消</string>
+    <string name="mobile_job_waiting">准备就绪</string>
 </resources>

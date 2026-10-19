@@ -4,11 +4,8 @@
 
     <string name="app_name">RVC Fabric Mobile</string>
 
-    <string name="connection_title">パソコンに接続</string>
     <string name="server_address_label">パソコンのアドレス</string>
-    <string name="server_address_hint">例：192.168.1.100</string>
     <string name="pairing_code_label">ペアリングコード</string>
-    <string name="pairing_code_hint">パソコン側のサービス画面に表示されます</string>
     <string name="action_connect">接続</string>
     <string name="action_disconnect">切断</string>
     <string name="action_start">ボイスチェンジを開始</string>
@@ -23,20 +20,41 @@
     <string name="voice_title">ボイス</string>
     <string name="latency_title">通信の遅延</string>
     <string name="latency_detail">%1$s：処理 %2$s ms、バッファー %3$s ms</string>
-    <string name="status_underrun">処理の負荷が高く、音が途切れることがあります</string>
 
-    <string name="error_connect_failed">パソコンに接続できません。パソコン側のサービスが起動していること、スマートフォンとパソコンが同じネットワークにあることを確認してください。</string>
-    <string name="error_pairing_code">ペアリングコードが正しくありません。パソコンの画面に表示されているコードを確認してください。</string>
-    <string name="error_disconnected">接続が切断されました。ネットワークを確認してから接続し直してください。</string>
-    <string name="error_permission_microphone">音声の取り込みにはマイクの権限が必要です。システム設定で許可してください。</string>
 
-    <string name="shizuku_title">仮想マイク（実験的機能）</string>
-    <string name="shizuku_description">有効にすると、他のアプリがこのアプリの音声をマイク入力として認識します。この機能は Shizuku を利用するため、初回は権限付与のガイドを完了する必要があります。</string>
-    <string name="shizuku_action_setup">設定ガイドを開く</string>
 
     <!-- 以下场景允许适度轻松：关注引导与遥测授权 -->
-    <string name="telemetry_request">改善にご協力ください。匿名の統計とクラッシュレポートのみを送信し、音声の内容は一切含みません。よろしければご参加ください！</string>
-    <string name="telemetry_accept">参加する</string>
-    <string name="telemetry_decline">今はしない</string>
-    <string name="follow_request">気に入っていただけたら、コミュニティをフォローして最新情報をどうぞ！</string>
+    <string name="mobile_pitch">音高：%1$d</string>
+    <string name="mobile_gain">音量：%1$d dB</string>
+    <string name="mobile_monitor">イヤホンで確認</string>
+    <string name="mobile_refresh">ライブラリを更新</string>
+    <string name="mobile_conversion">録音と変換</string>
+    <string name="mobile_choose">音声を選択</string>
+    <string name="mobile_record_stop">録音を終了</string>
+    <string name="mobile_record">録音</string>
+    <string name="mobile_convert">選択した声に変換</string>
+    <string name="mobile_job">%1$s · %2$d%%</string>
+    <string name="mobile_cancel">キャンセル</string>
+    <string name="mobile_original">原音を聴く</string>
+    <string name="mobile_listen">試聴</string>
+    <string name="mobile_share">保存・共有</string>
+    <string name="mobile_clips">音声クリップ</string>
+    <string name="mobile_pause">一時停止・再開</string>
+    <string name="mobile_loop">ループ切替</string>
+    <string name="mobile_stop">停止</string>
+    <string name="mobile_stop_all">すべて停止</string>
+    <string name="mobile_root">Root マイク</string>
+    <string name="mobile_root_help">LSPosed でモジュールを有効にして対象アプリを選択し、このスイッチをオンにして PC に接続した後、対象アプリを再起動してください。Shizuku は不要です。</string>
+    <string name="mobile_targets">対象パッケージ名（カンマ区切り）</string>
+    <string name="mobile_save">保存</string>
+    <string name="mobile_shizuku">Shizuku マイク</string>
+    <string name="mobile_shizuku_help">root 不要です。Android 13 以降と起動済みの Shizuku が必要です。端末が許可する通話・音声認識・カメラ録音に対応します。LSPosed root とは切り替えて使用します。</string>
+    <string name="mobile_permission_error">マイクと Shizuku の権限を許可して再試行してください。</string>
+    <string name="mobile_injection_error">マイク入力を有効にできません。権限と端末の互換性を確認してください。</string>
+    <string name="mobile_connection_error">接続できません。PC のアドレス、ペアリングコード、ネットワークを確認してください。</string>
+    <string name="mobile_operation_error">操作に失敗しました。接続を確認して再試行してください。</string>
+    <string name="mobile_job_running">変換中</string>
+    <string name="mobile_job_done">完了</string>
+    <string name="mobile_job_cancelled">キャンセル済み</string>
+    <string name="mobile_job_waiting">準備完了</string>
 </resources>

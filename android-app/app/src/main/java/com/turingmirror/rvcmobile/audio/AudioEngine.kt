@@ -1,91 +1,94 @@
 package com.turingmirror.rvcmobile.audio
 
 import android.annotation.SuppressLint
-import android.media.AudioFormat
-import android.media.AudioManager
-import android.media.AudioRecord
-import android.media.AudioTrack
-import android.media.MediaRecorder
-import java.util.concurrent.ConcurrentLinkedQueue
+import android.media.*
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
-class AudioEngine(
-    private val sampleRate: Int = 48000,
-    private val frameSamples: Int = 960
-) {
+class AudioEngine {
     private val running = AtomicBoolean(false)
     private var record: AudioRecord? = null
     private var track: AudioTrack? = null
-    private val playQueue = ConcurrentLinkedQueue<ShortArray>()
+    private var captureThread: Thread? = null
+    private var playbackThread: Thread? = null
+    private val playback = ArrayBlockingQueue<ShortArray>(100)
+    @Volatile var monitor = false
+    @Volatile var recording = false
+    private val recordingBytes = ByteArrayOutputStream()
 
     @SuppressLint("MissingPermission")
-    fun startCapture(onFrame: (ShortArray) -> Unit): Boolean {
-        if (running.get()) return true
-        val minBuf = AudioRecord.getMinBufferSize(
-            sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
-        )
-        if (minBuf <= 0) return false
-        record = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            sampleRate,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            minBuf * 2
-        )
-        if (record?.state != AudioRecord.STATE_INITIALIZED) {
-            record = null
-            return false
-        }
+    fun start(onError: (String) -> Unit, onFrame: (ShortArray) -> Unit) {
+        if (running.get()) return
+        val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        require(min > 0)
+        val input = AudioRecord(MediaRecorder.AudioSource.MIC, RATE, AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, FRAME * 4))
+        if (input.state != AudioRecord.STATE_INITIALIZED) { input.release(); error("microphone_failed") }
+        val output = AudioTrack(AudioManager.STREAM_MUSIC, RATE, AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, FRAME * 4), AudioTrack.MODE_STREAM)
+        record = input; track = output
         running.set(true)
-        record?.startRecording()
-        Thread({
-            val buf = ShortArray(frameSamples)
-            while (running.get()) {
-                val n = record?.read(buf, 0, frameSamples) ?: -1
-                if (n == frameSamples) onFrame(buf.copyOf())
-            }
-        }, "audio-capture").start()
-        return true
-    }
-
-    fun startPlayback() {
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
-        )
-        track = AudioTrack(
-            AudioManager.STREAM_MUSIC,
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuf, frameSamples * 4),
-            AudioTrack.MODE_STREAM
-        )
-        track?.play()
-        Thread({
-            while (running.get()) {
-                val chunk = playQueue.poll()
-                if (chunk != null) {
-                    track?.write(chunk, 0, chunk.size)
-                } else {
-                    track?.write(ShortArray(frameSamples), 0, frameSamples)
-                    Thread.sleep(15)
+        try { input.startRecording(); output.play() } catch (e: Exception) { stop(); throw e }
+        captureThread = Thread({
+            try {
+                while (running.get()) {
+                    val buf = ShortArray(FRAME)
+                    var offset = 0
+                    while (offset < FRAME && running.get()) {
+                        val read = input.read(buf, offset, FRAME-offset, AudioRecord.READ_BLOCKING)
+                        if (read <= 0) throw IllegalStateException("microphone_failed")
+                        offset += read
+                    }
+                    if (offset == FRAME) {
+                        if (recording) synchronized(recordingBytes) {
+                            if (recordingBytes.size() < RATE*2*600) {
+                                buf.forEach { recordingBytes.write(it.toInt() and 255); recordingBytes.write(it.toInt() shr 8 and 255) }
+                            } else recording = false
+                        }
+                        onFrame(buf)
+                    }
                 }
+            } catch (e: Exception) {
+                if (running.getAndSet(false)) onError(e.message ?: "microphone_failed")
             }
-        }, "audio-playback").start()
+        }, "mobile-microphone").also { it.start() }
+        playbackThread = Thread({
+            try {
+                while (running.get()) {
+                    val pcm = playback.take()
+                    if (monitor) output.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+                }
+            } catch (_: InterruptedException) { } catch (e: Exception) {
+                if (running.getAndSet(false)) onError(e.message ?: "monitor_failed")
+            }
+        }, "mobile-monitor").also { it.start() }
     }
 
-    fun enqueueForPlayback(pcm: ShortArray) {
-        if (playQueue.size < 32) playQueue.offer(pcm)
+    fun enqueue(pcm: ShortArray) {
+        if (!playback.offer(pcm)) { playback.clear(); playback.offer(pcm) }
+    }
+
+    fun beginRecording() { synchronized(recordingBytes) { recordingBytes.reset(); recording = true } }
+    fun endRecording(): ByteArray = synchronized(recordingBytes) {
+        recording = false
+        val pcm = recordingBytes.toByteArray()
+        val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray()).putInt(pcm.size+36).put("WAVEfmt ".toByteArray()).putInt(16)
+            .putShort(1).putShort(1).putInt(RATE).putInt(RATE*2).putShort(2).putShort(16)
+            .put("data".toByteArray()).putInt(pcm.size)
+        header.array() + pcm
     }
 
     fun stop() {
-        running.set(false)
+        running.set(false); recording = false
         runCatching { record?.stop() }
-        record?.release()
-        record = null
-        runCatching { track?.stop() }
-        track?.release()
-        track = null
-        playQueue.clear()
+        captureThread?.interrupt(); playbackThread?.interrupt()
+        captureThread?.join(1000); playbackThread?.join(1000)
+        record?.release(); record = null
+        runCatching { track?.stop() }; track?.release(); track = null
+        playback.clear()
     }
+
+    companion object { const val RATE = 48000; const val FRAME = 960 }
 }
