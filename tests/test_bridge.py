@@ -42,6 +42,44 @@ class Libraries(unittest.TestCase):
         self.assertEqual(mixer.status(), [])
 
 
+class Startup(unittest.TestCase):
+    def test_construct_before_run_uses_serving_event_loop(self):
+        # Match the CLI: construct synchronously, then web.run_app creates a loop.
+        previous = asyncio.new_event_loop()
+        asyncio.set_event_loop(previous)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                server = BridgeServer(Path(tmp), "TEST", True)
+
+                async def run():
+                    runner = web.AppRunner(server.app())
+                    await runner.setup()
+                    site = web.TCPSite(runner, "127.0.0.1", 0)
+                    await site.start()
+                    url = "http://127.0.0.1:" + str(site._server.sockets[0].getsockname()[1])
+                    try:
+                        async with ClientSession(headers={"Authorization": "Bearer TEST"}) as http:
+                            async with http.ws_connect(url+"/v1/ws") as ws:
+                                await ws.receive_json()
+                                await ws.send_json({"type": "start"})
+                                await asyncio.sleep(.2)
+                                self.assertTrue(all(not task.done() for task in server.tasks))
+                                for _ in range(13):
+                                    await ws.send_bytes(np.full(FRAME, 1000, dtype="<i2").tobytes())
+                                async def receive_audio():
+                                    while True:
+                                        event = await ws.receive()
+                                        if event.type == 2 and np.frombuffer(event.data, dtype="<i2").max() > 900:
+                                            return
+                                await asyncio.wait_for(receive_audio(), 3)
+                    finally:
+                        await runner.cleanup()
+                asyncio.run(run())
+        finally:
+            previous.close()
+            asyncio.set_event_loop(None)
+
+
 class Transport(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -90,6 +128,51 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             await first.receive_json()
             async with self.http.ws_connect(self.url+"/v1/ws") as second:
                 self.assertEqual((await second.receive_json())["code"], "busy")
+
+    async def test_closed_audio_transport_does_not_kill_worker(self):
+        class ClosingSocket:
+            closed = False
+            async def send_bytes(self, data):
+                raise ConnectionResetError("Cannot write to closing transport")
+            async def close(self):
+                self.closed = True
+
+        old = ClosingSocket()
+        self.server.owner = old
+        await asyncio.sleep(.08)
+        self.assertTrue(all(not task.done() for task in self.server.tasks),
+                        "disconnect killed a bridge background worker")
+        self.server.owner = None
+        async with self.http.ws_connect(self.url+"/v1/ws") as ws:
+            await ws.receive_json()
+            await ws.send_json({"type": "start"})
+            while True:
+                event = await ws.receive()
+                if event.type == 1 and json.loads(event.data).get("running"):
+                    break
+            for _ in range(13):
+                await ws.send_bytes(np.full(FRAME, 1000, dtype="<i2").tobytes())
+            for _ in range(40):
+                event = await asyncio.wait_for(ws.receive(), 2)
+                if event.type == 2 and np.frombuffer(event.data, dtype="<i2").max() > 900:
+                    break
+            else:
+                self.fail("audio did not recover after reconnect")
+
+    async def test_closed_status_transport_does_not_kill_worker(self):
+        class ClosingSocket:
+            closed = False
+            async def send_bytes(self, data):
+                pass
+            async def send_json(self, data):
+                raise ConnectionResetError("Cannot write to closing transport")
+            async def close(self):
+                self.closed = True
+
+        self.server.owner = ClosingSocket()
+        await asyncio.sleep(1.1)
+        self.assertTrue(all(not task.done() for task in self.server.tasks))
+        self.server.owner = None
 
     async def test_fractional_network_frames_keep_exact_audio_length(self):
         async with self.http.ws_connect(self.url+"/v1/ws") as ws:

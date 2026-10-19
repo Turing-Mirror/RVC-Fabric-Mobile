@@ -68,6 +68,10 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             permission.launch(Manifest.permission.RECORD_AUDIO); return
         }
+        // A newly created service observes the shared state immediately. Clear
+        // the previous ERROR before its collector can stop this retry.
+        client.disconnect()
+        client.error.value = ""
         ContextCompat.startForegroundService(this, Intent(this, VcForegroundService::class.java)
             .putExtra("host", prefs.getString("host", "")).putExtra("token", prefs.getString("token", "")))
     }

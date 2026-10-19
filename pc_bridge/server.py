@@ -5,6 +5,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
 import secrets
 import sys
 import time
@@ -48,7 +49,7 @@ class BridgeServer:
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rvc-mobile")
         self.owner = None
         self.running = False
-        self.input = asyncio.Queue(maxsize=100)
+        self.input = None
         self.pending = np.zeros(0, dtype=np.float32)
         self.output_pending = np.zeros(0, dtype=np.float32)
         self.generation = 0
@@ -77,12 +78,45 @@ class BridgeServer:
         return app
 
     async def startup(self, app):
+        # Python 3.9 binds queues at construction, before web.run_app replaces
+        # the CLI's event loop. Create it in the loop that actually serves audio.
+        self.input = asyncio.Queue(maxsize=100)
         if self.output_device:
             import sounddevice as sd
             self.output = sd.OutputStream(samplerate=RATE, channels=1, dtype="float32",
                                           device=self.output_device)
             self.output.start()
-        self.tasks.update((asyncio.create_task(self.audio_loop()), asyncio.create_task(self.status_loop())))
+        for loop in (self.audio_loop, self.status_loop):
+            task = asyncio.create_task(loop(), name=loop.__name__)
+            task.add_done_callback(self.worker_done)
+            self.tasks.add(task)
+
+    def worker_done(self, task):
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logging.getLogger(__name__).error("Bridge worker %s stopped", task.get_name(),
+                                             exc_info=(type(exc), exc, exc.__traceback__))
+            self.running = False
+            self.clear_audio()
+
+    async def send_to_owner(self, method, payload):
+        ws = self.owner
+        if ws is None or ws.closed:
+            return False
+        try:
+            await getattr(ws, method)(payload)
+            return True
+        except ConnectionError:
+            # A peer can disconnect between the closed check and the write.
+            # That session ending must not terminate a shared background loop.
+            if self.owner is ws:
+                self.running = False
+                self.clear_audio()
+            with contextlib.suppress(ConnectionError):
+                await ws.close()
+            return False
 
     async def cleanup(self, app):
         self.running = False
@@ -143,10 +177,11 @@ class BridgeServer:
                     except Exception as exc:
                         await ws.send_json({"type": "error", "code": str(exc)})
         finally:
-            self.running = False
-            self.clear_audio()
-            self.mixer.control("", "stop_all")
-            self.owner = None
+            if self.owner is ws:
+                self.running = False
+                self.clear_audio()
+                self.mixer.control("", "stop_all")
+                self.owner = None
         return ws
 
     async def command(self, m):
@@ -188,6 +223,8 @@ class BridgeServer:
                 self.running = was_running
             return self.snapshot()
         if op == "start":
+            if any(task.done() for task in self.tasks):
+                raise RuntimeError("bridge_worker_failed")
             if not self.engine.voice_id:
                 raise ValueError("select_voice_first")
             await self.compute(self.engine.reset)
@@ -236,8 +273,7 @@ class BridgeServer:
                 except Exception as exc:
                     self.running = False
                     self.clear_audio()
-                    if self.owner is not None and not self.owner.closed:
-                        await self.owner.send_json({"type": "error", "code": str(exc)})
+                    await self.send_to_owner("send_json", {"type": "error", "code": str(exc)})
                     continue
                 self.proc_ms = (time.perf_counter()-t0)*1000
                 if generation != self.generation:
@@ -254,16 +290,14 @@ class BridgeServer:
                     break
                 chunk = frames[offset:offset+FRAME]
                 mixed = self.mixer.mix(chunk)
-                if self.owner is not None and not self.owner.closed:
-                    await self.owner.send_bytes((mixed*32767).astype("<i2").tobytes())
+                await self.send_to_owner("send_bytes", (mixed*32767).astype("<i2").tobytes())
                 if self.output:
                     await asyncio.to_thread(self.output.write, mixed.reshape(-1, 1))
 
     async def status_loop(self):
         while True:
             await asyncio.sleep(1)
-            if self.owner is not None and not self.owner.closed:
-                await self.owner.send_json(self.snapshot())
+            await self.send_to_owner("send_json", self.snapshot())
 
     async def upload(self, request):
         name = uuid.uuid4().hex + ".input"
