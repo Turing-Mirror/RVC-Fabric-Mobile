@@ -33,7 +33,7 @@ MANIFEST = ROOT / "android-app" / "app" / "src" / "main" / "AndroidManifest.xml"
 #: 默认包。设备语言没有对应目录时落在它身上，所以它同时是基准。
 BASE_DIR = "values"
 
-TOKEN = re.compile(r"%(?:\d+\$)?[sdf]")
+TOKEN = re.compile(r"%(?:\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?[sdf]")
 #: Kotlin/Java 侧的取用点。`R.string.x` 和 Compose 的 `stringResource(R.string.x)`
 #: 都是这一个形状。
 REF = re.compile(r"\bR\.string\.(\w+)")

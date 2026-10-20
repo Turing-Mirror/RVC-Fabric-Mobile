@@ -1,4 +1,4 @@
-"""Mobile Bridge v1: authenticated WebSocket audio/control + HTTP media jobs."""
+"""Mobile Bridge v2: authenticated WebSocket audio/control + HTTP media jobs."""
 from __future__ import annotations
 import argparse
 import asyncio
@@ -144,10 +144,40 @@ class BridgeServer:
                 "profile": self.engine.profile, "proc_ms": round(self.proc_ms, 1),
                 "buffer_ms": self.input.qsize()*20, "drops": self.drops,
                 "tracks": self.mixer.status(), "diagnostic": self.diagnostic,
+                "pc_monitor": {"enabled": self.output is not None, "device": self.output_device or ""},
                 "settings": {k: self.engine.settings.get(k) for k in
                              ("pitch", "formant", "index_rate", "out_gain_db", "block_time", "I_noise_reduce")}}
 
+    def output_devices(self):
+        try:
+            import sounddevice as sd
+            apis = sd.query_hostapis()
+            default = sd.default.device[1]
+            return [{"id": d["name"] + ", " + apis[d["hostapi"]]["name"], "name": d["name"],
+                     "host": apis[d["hostapi"]]["name"], "default": i == default}
+                    for i, d in enumerate(sd.query_devices()) if d["max_output_channels"] > 0]
+        except (ImportError, OSError, RuntimeError):
+            return []
+
+    async def set_monitor(self, enabled, device=None):
+        old, self.output = self.output, None
+        if old is not None:
+            await asyncio.to_thread(old.stop)
+            await asyncio.to_thread(old.close)
+        if enabled:
+            from .pc_monitor import PcMonitor
+            target = self.output_device if device is None else (device or None)
+            output = await asyncio.to_thread(PcMonitor, target, RATE, FRAME)
+            try:
+                await asyncio.to_thread(output.start)
+            except Exception:
+                output.close()
+                raise
+            self.output_device = target
+            self.output = output
+
     async def websocket(self, request):
+        devices = await asyncio.to_thread(self.output_devices)
         ws = web.WebSocketResponse(heartbeat=15, max_msg_size=8192)
         await ws.prepare(request)
         if self.owner is not None:
@@ -159,7 +189,10 @@ class BridgeServer:
         await ws.send_json({"type": "welcome", "protocol": PROTOCOL, "sample_rate": RATE,
                             "frame_samples": FRAME, "voices": self.catalog.voices(),
                             "clips": self.catalog.audio(), "diagnostic": self.diagnostic,
+                            "output_devices": devices,
+                            "capabilities": ["pc_monitor", "input_denoise"],
                             "desktop_version": read_json(self.catalog.root / "app/package.json").get("version", "")})
+        await ws.send_json(self.snapshot())
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.BINARY:
@@ -172,12 +205,13 @@ class BridgeServer:
                             self.drops += 1
                         self.input.put_nowait(np.frombuffer(msg.data, dtype="<i2").astype(np.float32)/32768)
                 elif msg.type == WSMsgType.TEXT:
+                    command = {}
                     try:
                         command = json.loads(msg.data)
                         reply = await self.command(command)
                         await ws.send_json(reply | {"request_id": command.get("request_id")})
                     except Exception as exc:
-                        await ws.send_json({"type": "error", "code": str(exc)})
+                        await ws.send_json({"type": "error", "code": str(exc), "request_id": command.get("request_id")})
         finally:
             if self.owner is ws:
                 self.running = False
@@ -190,7 +224,13 @@ class BridgeServer:
         op = m["type"]
         if op == "refresh":
             await self.compute(self.catalog.refresh)
-            return {"type": "catalog", "voices": self.catalog.voices(), "clips": self.catalog.audio()}
+            return {"type": "catalog", "voices": self.catalog.voices(), "clips": self.catalog.audio(),
+                    "output_devices": await asyncio.to_thread(self.output_devices)}
+        if op == "monitor":
+            if not isinstance(m.get("enabled"), bool):
+                raise ValueError("invalid_setting")
+            await self.set_monitor(m["enabled"], m.get("device"))
+            return self.snapshot()
         if op in ("select", "settings", "start") and any(j["state"] in ("queued", "running") for j in self.jobs.values()):
             raise ValueError("conversion_busy")
         if op == "select":
@@ -211,6 +251,9 @@ class BridgeServer:
                       "out_gain_db": (-30, 12), "block_time": (0.06, 1.5)}
             patch = {}
             for k, value in m.get("patch", {}).items():
+                if k == "I_noise_reduce" and isinstance(value, bool):
+                    patch[k] = value
+                    continue
                 if k not in ranges or not np.isfinite(float(value)):
                     raise ValueError("invalid_setting")
                 low, high = ranges[k]
@@ -219,6 +262,8 @@ class BridgeServer:
             self.running = False
             self.clear_audio()
             try:
+                if "I_noise_reduce" in patch:
+                    self.engine.overrides["I_noise_reduce"] = patch["I_noise_reduce"]
                 await self.compute(self.engine.select, self.engine.voice_id, self.engine.profile,
                                    self.engine.settings | patch)
             finally:
@@ -422,7 +467,7 @@ def main():
     args = parser.parse_args()
     server = BridgeServer(args.root, args.token, args.diagnostic, args.output_device,
                           input_denoise=args.input_denoise)
-    print("Mobile Bridge v1 | port:", args.port, "| pairing code:", server.token, flush=True)
+    print("Mobile Bridge v2 | port:", args.port, "| pairing code:", server.token, flush=True)
     print("PC output:", args.output_device or "off", "| input denoise:", args.input_denoise, flush=True)
     web.run_app(server.app(), host=args.host, port=args.port)
 

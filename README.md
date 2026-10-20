@@ -1,10 +1,10 @@
-# RVC Fabric Mobile v1
+# RVC Fabric Mobile v2
 
 手机采集声音，电脑使用 RVC Fabric 的真实引擎变声。手机支持耳机监听、录音转换、音色预设、音频插播，以及 Shizuku 和 Magisk／LSPosed 两种麦克风接入方式。
 
 ## 使用
 
-1. 安装 `RVC-Fabric-Mobile-v1.apk`。手机和电脑连接同一局域网，或使用 USB 网络共享。
+1. 安装 `RVC-Fabric-Mobile-v2.apk`，同时更新电脑桥接至 v2。手机和电脑连接同一局域网，或使用 USB 网络共享。
 2. 电脑运行桥接服务：
 
    ```powershell
@@ -33,6 +33,9 @@
 
 ## 功能
 
+- 四个页面：实时变声、文件转换、音频库、设置。音色、预设、目标应用和设备列表采用页码分页，支持搜索；音色支持收藏和最近使用。设置可切换界面语言与每页条数。
+- 手机显示实际模型加载状态与输入电平，分别控制电脑监听、手机耳机监听和应用麦克风接入；电脑输出设备与输入降噪可以直接操作。
+
 - 实时 RVC：复用桌面端推理、SOLA 拼接、降噪及后处理；移除早期独立 DSP 五档假音色。
 - 音色与预设：读取电脑音色、绑定的 index 及 `.tmvp`；运行中切换音色、预设、音高和总音量。
 - 录音与转换：应用内录音最多十分钟，文件最多 64 MiB；最多八个音色对比，支持取消、原声与结果试听、WAV 保存和分享。
@@ -51,4 +54,4 @@ cd android-app
 
 需要 JDK 17、Android SDK 35、NDK 27.0.12077973、CMake 3.22.1。设置 `JAVA_HOME` 和 `ANDROID_HOME`，或在未入库的 `android-app/local.properties` 设置 `sdk.dir`。Gradle Wrapper 已入库。
 
-协议与验证情况见 [docs/mobile-v1.md](docs/mobile-v1.md)。Debug APK 供安装验证，正式发布应使用项目自己的签名。
+v2 使用与验证见 [docs/mobile-v2.md](docs/mobile-v2.md)，原有协议及音频接入边界见 [docs/mobile-v1.md](docs/mobile-v1.md)。Debug APK 供安装验证，正式发布应使用项目自己的签名。

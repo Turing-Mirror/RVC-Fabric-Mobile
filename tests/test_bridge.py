@@ -129,6 +129,56 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             async with self.http.ws_connect(self.url+"/v1/ws") as second:
                 self.assertEqual((await second.receive_json())["code"], "busy")
 
+    async def test_noise_switch_updates_runtime_override(self):
+        class Engine:
+            voice_id, profile = "voice", ""
+            settings = {}
+            overrides = {}
+            def select(self, voice, profile, patch): self.settings = patch
+        self.server.engine = Engine()
+        self.server.diagnostic = False
+        for enabled in (True, False):
+            result = await self.server.command({"type": "settings", "patch": {"I_noise_reduce": enabled}})
+            self.assertIs(result["settings"]["I_noise_reduce"], enabled)
+            self.assertIs(self.server.engine.overrides["I_noise_reduce"], enabled)
+
+    async def test_monitor_control_switches_device_and_closes_old_stream(self):
+        from unittest.mock import patch
+        class Monitor:
+            def __init__(self, device, rate, frame): self.device, self.closed = device, False
+            def start(self): pass
+            def stop(self): pass
+            def close(self): self.closed = True
+            def clear(self): pass
+            def write(self, pcm): pass
+        with patch("pc_bridge.pc_monitor.PcMonitor", Monitor):
+            await self.server.command({"type": "monitor", "enabled": True, "device": ""})
+            first = self.server.output
+            self.assertIsNone(first.device)
+            await self.server.command({"type": "monitor", "enabled": True, "device": "headphones"})
+            self.assertTrue(first.closed)
+            self.assertEqual(self.server.snapshot()["pc_monitor"], {"enabled": True, "device": "headphones"})
+            second = self.server.output
+            await self.server.command({"type": "monitor", "enabled": False})
+            self.assertTrue(second.closed)
+            self.assertIsNone(self.server.output)
+        with self.assertRaises(ValueError):
+            await self.server.command({"type": "monitor", "enabled": "false"})
+
+    async def test_command_error_keeps_request_id(self):
+        async with self.http.ws_connect(self.url+"/v1/ws") as ws:
+            self.assertEqual((await ws.receive_json())["type"], "welcome")
+            await ws.send_json({"type": "select", "voice": "missing", "request_id": "loading-1"})
+            for _ in range(30):
+                event = await asyncio.wait_for(ws.receive(), 2)
+                if event.type == 1:
+                    data = json.loads(event.data)
+                    if data.get("type") == "error":
+                        self.assertEqual(data["request_id"], "loading-1")
+                        break
+            else:
+                self.fail("no correlated command error")
+
     async def test_closed_audio_transport_does_not_kill_worker(self):
         class ClosingSocket:
             closed = False

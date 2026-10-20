@@ -16,6 +16,9 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
     val catalog = MutableStateFlow(JSONObject())
     val status = MutableStateFlow(JSONObject())
     val error = MutableStateFlow("")
+    val pending = MutableStateFlow("")
+    private var requestSequence = 0L
+    private var pendingRequest = ""
     private val http = OkHttpClient.Builder().pingInterval(10, TimeUnit.SECONDS)
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build()
     private var ws: WebSocket? = null
@@ -41,12 +44,17 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
                             require(m.optInt("protocol") == 1) { "protocol_mismatch" }
                             catalog.value = m; state.value = ConnState.CONNECTED
                         }
-                        "catalog" -> catalog.value = m
+                        "catalog" -> {
+                            val updated = JSONObject(catalog.value.toString())
+                            m.keys().forEach { key -> updated.put(key, m.get(key)) }
+                            catalog.value = updated
+                        }
                         "status" -> {
                             status.value = m
                             state.value = if (m.optBoolean("running")) ConnState.RUNNING else ConnState.CONNECTED
+                            if (m.optString("request_id") == pendingRequest) { pending.value = ""; pendingRequest = "" }
                         }
-                        "error" -> error.value = m.optString("code")
+                        "error" -> { error.value = m.optString("code"); pending.value = ""; pendingRequest = "" }
                     }
                 }.onFailure { fail(it.message ?: "connection_failed") }
             }
@@ -67,8 +75,12 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
 
     private fun request(path: String) = Request.Builder().url(endpoint+path).header("Authorization", "Bearer $token")
     fun command(type: String, data: JSONObject = JSONObject()) {
-        if (type == "select" || type == "settings") state.value = ConnState.CONNECTED
-        ws?.send(data.put("type", type).toString())
+        val id = (++requestSequence).toString()
+        error.value = ""
+        if (type in setOf("select", "settings", "start", "stop", "monitor")) { pendingRequest = id; pending.value = type }
+        if (ws?.send(data.put("type", type).put("request_id", id).toString()) != true) {
+            pending.value = ""; pendingRequest = ""; error.value = "connection_failed"
+        }
     }
     fun send(pcm: ShortArray) {
         val socket = ws ?: return
@@ -78,8 +90,11 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
         bytes.asShortBuffer().put(pcm)
         socket.send(bytes.array().toByteString())
     }
-    fun fail(message: String) { error.value = message; state.value = ConnState.ERROR }
-    fun disconnect() { val old = ws; ws = null; old?.close(1000, null); state.value = ConnState.IDLE }
+    fun fail(message: String) { error.value = message; pending.value = ""; pendingRequest = ""; state.value = ConnState.ERROR }
+    fun disconnect() {
+        val old = ws; ws = null; old?.close(1000, null)
+        pending.value = ""; pendingRequest = ""; catalog.value = JSONObject(); status.value = JSONObject(); state.value = ConnState.IDLE
+    }
     fun call(path: String, method: String = "GET", body: RequestBody? = null): ByteArray {
         http.newCall(request(path).method(method, body).build()).execute().use { r ->
             check(r.isSuccessful) { "HTTP ${r.code}: ${r.body?.string()?.take(120)}" }

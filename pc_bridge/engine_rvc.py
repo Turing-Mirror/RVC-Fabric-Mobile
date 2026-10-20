@@ -50,7 +50,8 @@ class RvcEngine:
             from tools.realtime_block import build_stream
             build_stream(stream)
         self.rvc, self.stream = rvc, stream
-        self.voice_id, self.profile, self.settings = voice, profile, cfg
+        resolved_profile = profile or str(model["side"].get("active_profile") or "")
+        self.voice_id, self.profile, self.settings = voice, resolved_profile, cfg
 
     @property
     def block_samples(self):

@@ -18,6 +18,7 @@ class AudioEngine {
     private var playbackThread: Thread? = null
     private val playback = ArrayBlockingQueue<ShortArray>(100)
     val monitoring = MutableStateFlow(false)
+    val inputLevel = MutableStateFlow(0f)
     private val monitorLock = Any()
     private var manager: AudioManager? = null
     private val deviceCallback = object : AudioDeviceCallback() {
@@ -59,6 +60,7 @@ class AudioEngine {
                         offset += read
                     }
                     if (offset == FRAME) {
+                        inputLevel.value = kotlin.math.sqrt(buf.sumOf { it.toDouble() * it } / FRAME).toFloat() / 32768f
                         if (recording) synchronized(recordingBytes) {
                             if (recordingBytes.size() < RATE*2*600) {
                                 buf.forEach { recordingBytes.write(it.toInt() and 255); recordingBytes.write(it.toInt() shr 8 and 255) }
@@ -138,6 +140,7 @@ class AudioEngine {
     }
 
     fun stop() {
+        inputLevel.value = 0f
         setMonitoring(false)
         running.set(false); recording = false
         runCatching { record?.stop() }
