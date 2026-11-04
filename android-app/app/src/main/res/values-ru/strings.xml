@@ -129,4 +129,8 @@
     <string name="ui_updating">Применение настроек…</string>
     <string name="ui_convert">Файлы</string>
     <string name="ui_upgrade_bridge">Обновите мост ПК до v2 для управления мониторингом и подавлением входного шума.</string>
+    <string name="ui_error_address">Неверный адрес ПК. Укажите имя узла или IP-адрес и порт.</string>
+    <string name="ui_error_bridge_busy">ПК подключён к другому телефону. Сначала отключите его.</string>
+    <string name="ui_error_duration">Аудио длиннее 10 минут. Выберите более короткий файл.</string>
+    <string name="ui_error_microphone">Микрофон недоступен. Проверьте разрешения и подключитесь снова.</string>
 </resources>

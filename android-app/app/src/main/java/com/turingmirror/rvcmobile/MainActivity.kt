@@ -53,21 +53,13 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            try {
-                val (name, bytes) = withContext(Dispatchers.IO) {
-                    val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                        if (it.moveToFirst()) it.getString(0) else null
-                    } ?: uri.lastPathSegment.orEmpty()
-                    name to contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-                }
-                workState.upload(bytes, name)
-            } catch (e: Exception) { client.error.value = e.message ?: "operation_failed" }
-        }
+        if (uri != null) workState.importAudio(applicationContext, uri)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         loadApps()
+        pendingSave = savedInstanceState?.getString("pending_save")?.let { File(it) }
+        scope.launch { client.state.collect { if (it == ConnState.RUNNING) actions.stopPlayback() } }
         setContent {
             val job by workState.job.collectAsState()
             val busy by workState.busy.collectAsState()
@@ -85,6 +77,7 @@ class MainActivity : ComponentActivity() {
         override fun disconnect() { stopService(Intent(this@MainActivity, VcForegroundService::class.java)); client.disconnect() }
         override fun chooseFile() { pickFile.launch(arrayOf("audio/*")) }
         override fun record() {
+            stopPlayback()
             runCatching { workState.record(getString(R.string.mobile_record) + ".wav") }
                 .onFailure { client.error.value = it.message ?: "operation_failed" }
         }
@@ -102,8 +95,11 @@ class MainActivity : ComponentActivity() {
             microphonePermission.launch(Manifest.permission.RECORD_AUDIO); return
         }
         client.disconnect(); client.error.value = ""
-        ContextCompat.startForegroundService(this, Intent(this, VcForegroundService::class.java)
-            .putExtra("host", prefs.getString("host", "")).putExtra("token", prefs.getString("token", "")))
+        runCatching {
+            com.turingmirror.rvcmobile.net.bridgeAddress(prefs.getString("host", "").orEmpty())
+            ContextCompat.startForegroundService(this, Intent(this, VcForegroundService::class.java)
+                .putExtra("host", prefs.getString("host", "")).putExtra("token", prefs.getString("token", "")))
+        }.onFailure { client.fail(it.message ?: "connection_failed") }
     }
     private fun loadApps() = scope.launch {
         installedApps = withContext(Dispatchers.IO) {
@@ -129,14 +125,17 @@ class MainActivity : ComponentActivity() {
             } finally { checking = false }
         }
     }
-    private fun fileAction(name: String, action: String) = workState.work {
-        if (action == "play" && client.state.value == ConnState.RUNNING) {
+    private fun fileAction(name: String, action: String) = scope.launch {
+        try {
+        if (action == "play" && client.state.value in setOf(ConnState.CONNECTED, ConnState.RUNNING)) {
             client.command("stop")
-            withTimeout(5000) { client.state.first { it != ConnState.RUNNING } }
+            withTimeout(5000) { client.pending.first { it.isEmpty() } }
+            check(client.state.value == ConnState.CONNECTED) { "connection_failed" }
         }
         val file = withContext(Dispatchers.IO) {
             File(cacheDir, "results/${File(name).name}").apply {
-                parentFile!!.mkdirs(); writeBytes(client.call("/v1/files/$name"))
+                parentFile!!.mkdirs()
+                if (!isFile) client.download("/v1/files/$name", this)
             }
         }
         when (action) {
@@ -148,9 +147,22 @@ class MainActivity : ComponentActivity() {
             }
             else -> {
                 player?.release()
-                player = MediaPlayer().apply { setDataSource(file.absolutePath); prepare(); start() }
+                player = MediaPlayer().apply {
+                    setDataSource(file.absolutePath)
+                    setOnPreparedListener {
+                        if (client.state.value != ConnState.RUNNING && !workState.recording.value) it.start()
+                    }
+                    setOnErrorListener { _, _, _ -> client.error.value = "playback_failed"; true }
+                    prepareAsync()
+                }
             }
         }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { client.error.value = e.message ?: "operation_failed" }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("pending_save", pendingSave?.absolutePath)
+        super.onSaveInstanceState(outState)
     }
     override fun onDestroy() { player?.release(); scope.cancel(); super.onDestroy() }
 }

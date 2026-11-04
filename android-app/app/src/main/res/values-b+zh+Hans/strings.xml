@@ -129,4 +129,8 @@
     <string name="ui_updating">正在应用设置…</string>
     <string name="ui_convert">转换</string>
     <string name="ui_upgrade_bridge">请更新电脑桥接至 v2，才能控制电脑监听与输入降噪。</string>
+    <string name="ui_error_address">电脑地址无效，请填写主机名或 IP 地址及端口。</string>
+    <string name="ui_error_bridge_busy">电脑已连接其他手机，请先断开该连接。</string>
+    <string name="ui_error_duration">音频超过 10 分钟，请选择较短的文件。</string>
+    <string name="ui_error_microphone">麦克风不可用，请检查权限并重新连接。</string>
 </resources>

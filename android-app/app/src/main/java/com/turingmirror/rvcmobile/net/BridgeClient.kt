@@ -1,8 +1,9 @@
 package com.turingmirror.rvcmobile.net
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.*
+import java.io.File
 import okhttp3.*
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -17,31 +18,35 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
     val status = MutableStateFlow(JSONObject())
     val error = MutableStateFlow("")
     val pending = MutableStateFlow("")
+    val generation = MutableStateFlow(0L)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var timeout: Job? = null
     private var requestSequence = 0L
     private var pendingRequest = ""
     private val http = OkHttpClient.Builder().pingInterval(10, TimeUnit.SECONDS)
-        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build()
-    private var ws: WebSocket? = null
+        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build()
+    @Volatile private var ws: WebSocket? = null
     private var endpoint = ""
     private var token = ""
 
-    fun connect(host: String, code: String) {
+    @Synchronized fun connect(host: String, code: String) {
         disconnect()
-        endpoint = if (host.startsWith("http://") || host.startsWith("https://")) host.trimEnd('/')
-            else "http://${host.trimEnd('/')}"
-        val parsed = requireNotNull(endpoint.toHttpUrlOrNull()) { "invalid_address" }
-        if (parsed.port == 80 && !host.contains(Regex(":\\d+"))) endpoint += ":8787"
+        endpoint = bridgeAddress(host).toString().trimEnd('/')
         token = code.trim()
+        require(token.isNotEmpty()) { "pairing_failed" }
+        val session = generation.value
         error.value = ""; state.value = ConnState.CONNECTING
         val request = request("/v1/ws").build()
         ws = http.newWebSocket(request, object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                if (webSocket !== ws) return
+            override fun onMessage(webSocket: WebSocket, text: String) = synchronized(this@BridgeClient) {
+                if (session != generation.value || state.value == ConnState.ERROR) return@synchronized
                 runCatching {
                     val m = JSONObject(text)
                     when (m.optString("type")) {
                         "welcome" -> {
-                            require(m.optInt("protocol") == 1) { "protocol_mismatch" }
+                            require(m.optInt("protocol") == 1 && m.optInt("sample_rate") == 48000 && m.optInt("frame_samples") == 960) { "protocol_mismatch" }
+                            timeout?.cancel()
                             catalog.value = m; state.value = ConnState.CONNECTED
                         }
                         "catalog" -> {
@@ -52,34 +57,60 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
                         "status" -> {
                             status.value = m
                             state.value = if (m.optBoolean("running")) ConnState.RUNNING else ConnState.CONNECTED
-                            if (m.optString("request_id") == pendingRequest) { pending.value = ""; pendingRequest = "" }
+                            acknowledge(m)
                         }
-                        "error" -> { error.value = m.optString("code"); pending.value = ""; pendingRequest = "" }
+                        "error" -> {
+                            error.value = m.optString("code")
+                            if (m.optString("code") == "busy") fail("bridge_busy") else acknowledge(m)
+                        }
                     }
                 }.onFailure { fail(it.message ?: "connection_failed") }
+                Unit
             }
             override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
-                if (webSocket !== ws || bytes.size != 1920) return
+                if (session != generation.value || state.value !in setOf(ConnState.CONNECTED, ConnState.RUNNING) || bytes.size != 1920) return
                 val shorts = ShortArray(bytes.size/2)
                 ByteBuffer.wrap(bytes.toByteArray()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
                 audio(shorts)
             }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (webSocket === ws) fail(if (response?.code == 401) "pairing_failed" else "connection_failed")
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = synchronized(this@BridgeClient) {
+                if (session == generation.value && state.value != ConnState.ERROR) fail(if (response?.code == 401) "pairing_failed" else "connection_failed")
             }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (webSocket === ws) fail("connection_failed")
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = synchronized(this@BridgeClient) {
+                if (session == generation.value && state.value != ConnState.ERROR) fail("connection_failed")
             }
         })
+        watchTimeout(session, "", 15_000)
+    }
+
+    private fun acknowledge(message: JSONObject) {
+        if (pendingRequest.isNotEmpty() && message.optString("request_id") == pendingRequest) {
+            timeout?.cancel(); pendingRequest = ""; pending.value = ""
+        }
+    }
+    private fun watchTimeout(session: Long, id: String, millis: Long) {
+        timeout?.cancel()
+        timeout = scope.launch {
+            delay(millis)
+            synchronized(this@BridgeClient) {
+                if (generation.value == session && pendingRequest == id) fail("connection_timeout")
+            }
+        }
     }
 
     private fun request(path: String) = Request.Builder().url(endpoint+path).header("Authorization", "Bearer $token")
-    fun command(type: String, data: JSONObject = JSONObject()) {
+    @Synchronized fun command(type: String, data: JSONObject = JSONObject()) {
         val id = (++requestSequence).toString()
+        if (state.value !in setOf(ConnState.CONNECTED, ConnState.RUNNING)) { error.value = "connection_failed"; return }
+        if (type in setOf("select", "settings", "start", "stop", "monitor")) {
+            if (pending.value.isNotEmpty() && type != "stop") return
+            pendingRequest = id; pending.value = type
+            watchTimeout(generation.value, id, 120_000)
+        }
         error.value = ""
-        if (type in setOf("select", "settings", "start", "stop", "monitor")) { pendingRequest = id; pending.value = type }
         if (ws?.send(data.put("type", type).put("request_id", id).toString()) != true) {
-            pending.value = ""; pendingRequest = ""; error.value = "connection_failed"
+            fail("connection_failed")
         }
     }
     fun send(pcm: ShortArray) {
@@ -90,9 +121,14 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
         bytes.asShortBuffer().put(pcm)
         socket.send(bytes.array().toByteString())
     }
-    fun fail(message: String) { error.value = message; pending.value = ""; pendingRequest = ""; state.value = ConnState.ERROR }
-    fun disconnect() {
-        val old = ws; ws = null; old?.close(1000, null)
+    @Synchronized fun fail(message: String) {
+        timeout?.cancel(); ws?.cancel(); ws = null
+        error.value = message; pending.value = ""; pendingRequest = ""; state.value = ConnState.ERROR
+    }
+    @Synchronized fun disconnect() {
+        generation.value++; timeout?.cancel()
+        val old = ws; ws = null; old?.cancel()
+        http.dispatcher.cancelAll()
         pending.value = ""; pendingRequest = ""; catalog.value = JSONObject(); status.value = JSONObject(); state.value = ConnState.IDLE
     }
     fun call(path: String, method: String = "GET", body: RequestBody? = null): ByteArray {
@@ -100,5 +136,14 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
             check(r.isSuccessful) { "HTTP ${r.code}: ${r.body?.string()?.take(120)}" }
             return r.body?.bytes() ?: ByteArray(0)
         }
+    }
+
+    fun download(path: String, destination: File) {
+        try {
+            http.newCall(request(path).build()).execute().use { r ->
+                check(r.isSuccessful) { "HTTP ${r.code}" }
+                destination.outputStream().use { out -> requireNotNull(r.body).byteStream().use { it.copyTo(out) } }
+            }
+        } catch (e: Exception) { destination.delete(); throw e }
     }
 }

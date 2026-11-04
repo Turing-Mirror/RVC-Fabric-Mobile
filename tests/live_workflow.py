@@ -13,9 +13,9 @@ from aiohttp import ClientSession, web, WSMsgType
 from pc_bridge.server import BridgeServer
 
 
-async def run(root):
+async def run(root, desktop_process=False):
     with tempfile.TemporaryDirectory(prefix="rvc-mobile-") as tmp:
-        server = BridgeServer(root, "INTEGRATION", work=tmp)
+        server = BridgeServer(root, "INTEGRATION", work=tmp, desktop_process=desktop_process)
         runner = web.AppRunner(server.app())
         await runner.setup()
         site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -25,7 +25,7 @@ async def run(root):
             async with ClientSession(headers={"Authorization": "Bearer INTEGRATION"}) as http:
                 async with http.ws_connect(url+"/v1/ws") as ws:
                     welcome = await ws.receive_json()
-                    choices = [v for v in welcome["voices"] if v["name"] in ("Serika_ZH", "Serika_JP")]
+                    choices = [next(v for v in welcome["voices"] if v["name"] == name) for name in ("Serika_ZH", "Serika_JP")]
                     assert len(choices) == 2
                     print("catalog", len(welcome["voices"]), "clips", len(welcome["clips"]), flush=True)
                     await ws.send_json({"type":"select", "voice":choices[0]["id"]})
@@ -35,7 +35,13 @@ async def run(root):
                         m = json.loads(event.data)
                         if m.get("type")=="error": raise RuntimeError(m)
                         if m.get("voice")==choices[0]["id"]: break
-                    await ws.send_json({"type":"start"})
+                    await ws.send_json({"type":"start", "request_id":"live-start"})
+                    while True:
+                        event = await ws.receive()
+                        if event.type != WSMsgType.TEXT: continue
+                        m = json.loads(event.data)
+                        if m.get("type") == "error": raise RuntimeError(m)
+                        if m.get("request_id") == "live-start" and m.get("running"): break
                     for _ in range(13):
                         await ws.send_bytes((np.sin(2*np.pi*220*np.arange(960)/48000)*10000).astype("<i2").tobytes())
                     active = False
@@ -72,4 +78,6 @@ async def run(root):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(); p.add_argument("--root",type=Path,required=True)
-    asyncio.run(run(p.parse_args().root))
+    p.add_argument("--desktop-process", action="store_true")
+    args = p.parse_args()
+    asyncio.run(run(args.root, args.desktop_process))

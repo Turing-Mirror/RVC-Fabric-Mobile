@@ -33,7 +33,8 @@ class Catalog:
             if not folder.is_dir():
                 continue
             for pth in sorted(folder.rglob("*.pth")):
-                if pth.name.lower() in seen_files:
+                identity = str(pth.resolve()).casefold()
+                if identity in seen_files:
                     continue
                 if any(p.startswith(".") for p in pth.relative_to(folder).parts):
                     continue
@@ -50,12 +51,14 @@ class Catalog:
                 self.models[key] = {"id": key, "name": side.get("name") or pth.stem,
                                     "path": str(pth.resolve()), "index": str(idx) if idx else "",
                                     "profiles": profiles, "side": side}
-                seen_files.add(pth.name.lower())
+                seen_files.add(identity)
         lib = read_json(self.root / "User_Data/audio/library.json")
         assets = {a["id"]: a for a in lib.get("assets", [])}
         self.clips = {}
         for entry in lib.get("entries", []):
             path = Path(assets.get(entry.get("asset_id"), {}).get("path", ""))
+            if not path.is_absolute():
+                path = self.root / path
             if path.is_file() and not entry.get("excluded", False):
                 self.clips[str(entry["id"])] = {**entry, "path": str(path)}
 

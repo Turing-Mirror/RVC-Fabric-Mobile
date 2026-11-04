@@ -12,6 +12,9 @@
 #include <unordered_map>
 #include <memory>
 #include <vector>
+#include <thread>
+#include <chrono>
+#include "pcm_ring.h"
 
 using Hook = int(*)(void*,void*,void**);
 struct NativeAPI { uint32_t version; Hook hook_func; int(*unhook_func)(void*); };
@@ -58,21 +61,51 @@ struct Pipe {
     }
 };
 
+struct BufferedInput {
+    PcmRing ring;
+    std::atomic<bool> active{true};
+    std::thread worker;
+    BufferedInput(int rate, int channels):ring(rate*channels*2) {
+        worker = std::thread([this,rate,channels] {
+            Pipe pipe;
+            const int frames=rate/50;
+            std::vector<int16_t> samples(frames*channels);
+            while(active) {
+                if(ring.available() >= static_cast<size_t>(rate*channels/10)) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                    continue;
+                }
+                if(pipe.read(samples.data(),frames,rate,channels,AAUDIO_FORMAT_PCM_I16))
+                    ring.push(samples.data(),samples.size());
+                else std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        });
+    }
+    ~BufferedInput() { active=false; if(worker.joinable()) worker.join(); }
+    void read(void *data,int frames,int channels,int format) {
+        if(format==AAUDIO_FORMAT_PCM_FLOAT) ring.read(static_cast<float*>(data),frames*channels,1.0f/32768);
+        else if(format==AAUDIO_FORMAT_PCM_I16) ring.read(static_cast<int16_t*>(data),frames*channels,1);
+    }
+};
+
 // C AAudio API: synchronous reads and callback-based game audio.
 using Read = aaudio_result_t(*)(AAudioStream*,void*,int32_t,int64_t);
 using SetCallback = void(*)(AAudioStreamBuilder*,AAudioStream_dataCallback,void*);
 using Open = aaudio_result_t(*)(AAudioStreamBuilder*,AAudioStream**);
 using Close = aaudio_result_t(*)(AAudioStream*);
+using DeleteBuilder = aaudio_result_t(*)(AAudioStreamBuilder*);
 static Read original_read=nullptr;
 static SetCallback original_callback=nullptr;
 static Open original_open=nullptr;
 static Close original_close=nullptr;
+static DeleteBuilder original_delete=nullptr;
 static int32_t(*rate_of)(AAudioStream*)=nullptr;
 static int32_t(*channels_of)(AAudioStream*)=nullptr;
 static aaudio_format_t(*format_of)(AAudioStream*)=nullptr;
 static aaudio_direction_t(*direction_of)(AAudioStream*)=nullptr;
 struct Callback {
-    AAudioStream_dataCallback fn; void *user; Pipe pipe; std::mutex mutex;
+    AAudioStream_dataCallback fn; void *user;
+    std::unique_ptr<BufferedInput> input;
     Callback(AAudioStream_dataCallback f,void *u):fn(f),user(u){}
 };
 static std::mutex callbacks_mutex;
@@ -81,40 +114,59 @@ static std::unordered_map<AAudioStream*,std::shared_ptr<Callback>> streams;
 
 static aaudio_data_callback_result_t callback(AAudioStream *stream,void *user,void *audio,int32_t frames) {
     auto *c=static_cast<Callback*>(user);
-    if(enabled && direction_of(stream)==AAUDIO_DIRECTION_INPUT) {
-        std::lock_guard<std::mutex> guard(c->mutex);
-        if(!c->pipe.read(audio,frames,rate_of(stream),channels_of(stream),format_of(stream)))
-            memset(audio,0,frames*channels_of(stream)*(format_of(stream)==AAUDIO_FORMAT_PCM_FLOAT?4:2));
-    }
+    if(enabled && c->input) c->input->read(audio,frames,channels_of(stream),format_of(stream));
     return c->fn(stream,c->user,audio,frames);
 }
 static void set_callback(AAudioStreamBuilder *builder,AAudioStream_dataCallback fn,void *user) {
     std::lock_guard<std::mutex> guard(callbacks_mutex);
     if(!fn) { original_callback(builder,fn,user); builders.erase(builder); return; }
     auto c=std::make_shared<Callback>(fn,user); builders[builder]=c;
-    original_callback(builder,callback,c.get());
+    original_callback(builder,fn,user);
 }
 static aaudio_result_t open_stream(AAudioStreamBuilder *builder,AAudioStream **stream) {
-    auto result=original_open(builder,stream);
-    if(result==AAUDIO_OK) {
+    std::shared_ptr<Callback> state;
+    {
         std::lock_guard<std::mutex> guard(callbacks_mutex);
         auto it=builders.find(builder);
-        if(it!=builders.end()) streams[*stream]=it->second;
+        state=it==builders.end() ? std::make_shared<Callback>(nullptr,nullptr)
+            : std::make_shared<Callback>(it->second->fn,it->second->user);
+    }
+    if(state->fn) original_callback(builder,callback,state.get());
+    auto result=original_open(builder,stream);
+    if(state->fn) original_callback(builder,state->fn,state->user);
+    if(result==AAUDIO_OK) {
+        const int rate=rate_of(*stream), channels=channels_of(*stream), format=format_of(*stream);
+        if(enabled && direction_of(*stream)==AAUDIO_DIRECTION_INPUT && rate>=8000 && rate<=192000
+            && channels>=1 && channels<=2 && (format==AAUDIO_FORMAT_PCM_I16 || format==AAUDIO_FORMAT_PCM_FLOAT))
+            state->input=std::make_unique<BufferedInput>(rate,channels);
+        std::lock_guard<std::mutex> guard(callbacks_mutex);
+        streams[*stream]=state;
     }
     return result;
 }
 static aaudio_result_t close_stream(AAudioStream *stream) {
     auto result=original_close(stream);
-    if(result==AAUDIO_OK) { std::lock_guard<std::mutex> guard(callbacks_mutex); streams.erase(stream); }
+    std::shared_ptr<Callback> retired;
+    if(result==AAUDIO_OK) {
+        std::lock_guard<std::mutex> guard(callbacks_mutex);
+        auto it=streams.find(stream);
+        if(it!=streams.end()) { retired=std::move(it->second); streams.erase(it); }
+    }
+    return result;
+}
+static aaudio_result_t delete_builder(AAudioStreamBuilder *builder) {
+    auto result=original_delete(builder);
+    if(result==AAUDIO_OK) { std::lock_guard<std::mutex> guard(callbacks_mutex); builders.erase(builder); }
     return result;
 }
 static aaudio_result_t read_stream(AAudioStream *stream,void *audio,int32_t frames,int64_t timeout) {
     // Original controls callback state and pacing; replace input samples only.
     auto count=original_read(stream,audio,frames,timeout);
     if(count>0 && enabled && direction_of(stream)==AAUDIO_DIRECTION_INPUT) {
-        thread_local Pipe pipe;
-        if(!pipe.read(audio,count,rate_of(stream),channels_of(stream),format_of(stream)))
-            memset(audio,0,count*channels_of(stream)*(format_of(stream)==AAUDIO_FORMAT_PCM_FLOAT?4:2));
+        std::shared_ptr<Callback> state;
+        { std::lock_guard<std::mutex> guard(callbacks_mutex);
+          auto it=streams.find(stream); if(it!=streams.end()) state=it->second; }
+        if(state && state->input) state->input->read(audio,count,channels_of(stream),format_of(stream));
     }
     return count;
 }
@@ -134,6 +186,7 @@ static void loaded(const char *name,void *handle) {
     install("AAudioStreamBuilder_setDataCallback",reinterpret_cast<void*>(set_callback),reinterpret_cast<void**>(&original_callback));
     install("AAudioStreamBuilder_openStream",reinterpret_cast<void*>(open_stream),reinterpret_cast<void**>(&original_open));
     install("AAudioStream_close",reinterpret_cast<void*>(close_stream),reinterpret_cast<void**>(&original_close));
+    install("AAudioStreamBuilder_delete",reinterpret_cast<void*>(delete_builder),reinterpret_cast<void**>(&original_delete));
     installed=original_read && original_callback && original_open && original_close;
 }
 extern "C" __attribute__((visibility("default"),used)) Loaded native_init(const NativeAPI *api) {

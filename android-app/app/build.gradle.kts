@@ -12,8 +12,8 @@ android {
         applicationId = "com.turingmirror.rvcmobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "v2"
+        versionCode = 7
+        versionName = "v3"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
     }
@@ -21,9 +21,15 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Preserve the signing identity of existing local installations.
+            // Public distribution requires a separately managed signing key.
+            if (providers.gradleProperty("compatibilitySigning").orNull == "true") {
+                signingConfig = signingConfigs.getByName("debug")
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
+    bundle { language { enableSplit = false } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -1,20 +1,20 @@
-# RVC Fabric Mobile v2
+# RVC Fabric Mobile v3
 
 手机采集声音，电脑使用 RVC Fabric 的真实引擎变声。手机支持耳机监听、录音转换、音色预设、音频插播，以及 Shizuku 和 Magisk／LSPosed 两种麦克风接入方式。
 
 ## 使用
 
-1. 安装 `RVC-Fabric-Mobile-v2.apk`，同时更新电脑桥接至 v2。手机和电脑连接同一局域网，或使用 USB 网络共享。
+1. 覆盖安装 `RVC-Fabric-Mobile-v3.apk`，同时更新电脑桥接至 v3。手机和电脑连接同一局域网，或使用 USB 网络共享。
 2. 电脑运行桥接服务：
 
    ```powershell
-   python scripts/start_bridge.py --root "F:\Dev\Turing-Mirror\RVC-Fabric"
+   ./scripts/run_bridge.ps1 -DesktopRoot "F:\Dev\Turing-Mirror\RVC-Fabric" -InputDenoise
    ```
 
-   将示例路径替换成自己的桌面端目录。脚本使用该目录内的 `Runtime/python.exe`，若缺少桥接依赖，先安装：
+   将示例路径替换成自己的桌面端目录。需要 Python 3.10 及以上；首次运行会在桥接目录中安装独立的网络环境，桌面 Runtime 仅用于推理。也可以单独安装依赖：
 
    ```powershell
-   & "F:\Dev\Turing-Mirror\RVC-Fabric\Runtime\python.exe" -m pip install -r requirements.txt
+   ./scripts/setup_bridge.ps1
    ```
 
 3. 允许电脑 TCP 8787 入站。手机输入电脑在当前网络中的地址及窗口显示的配对码，选择音色和预设，开启变声。
@@ -33,6 +33,8 @@
 
 ## 功能
 
+v3 的安装、运行与验收状态见 [使用说明](docs/mobile-v3.md) 和 [审计记录](docs/audit-v3.md)。
+
 - 四个页面：实时变声、文件转换、音频库、设置。音色、预设、目标应用和设备列表采用页码分页，支持搜索；音色支持收藏和最近使用。设置可切换界面语言与每页条数。
 - 手机显示实际模型加载状态与输入电平，分别控制电脑监听、手机耳机监听和应用麦克风接入；电脑输出设备与输入降噪可以直接操作。
 
@@ -49,9 +51,9 @@
 python -m unittest discover -s tests -p "test_*.py" -v
 python tests/check_strings.py
 cd android-app
-.\gradlew.bat :app:assembleDebug :app:lintDebug
+.\gradlew.bat -PcompatibilitySigning=true :app:assembleRelease :app:testDebugUnitTest :app:lintRelease
 ```
 
 需要 JDK 17、Android SDK 35、NDK 27.0.12077973、CMake 3.22.1。设置 `JAVA_HOME` 和 `ANDROID_HOME`，或在未入库的 `android-app/local.properties` 设置 `sdk.dir`。Gradle Wrapper 已入库。
 
-v2 使用与验证见 [docs/mobile-v2.md](docs/mobile-v2.md)，原有协议及音频接入边界见 [docs/mobile-v1.md](docs/mobile-v1.md)。Debug APK 供安装验证，正式发布应使用项目自己的签名。
+v2 使用与验证见 [docs/mobile-v2.md](docs/mobile-v2.md)，原有协议及音频接入边界见 [docs/mobile-v1.md](docs/mobile-v1.md)。兼容签名供已有安装升级验证；公共发布需要维护独立的正式签名及迁移方案。

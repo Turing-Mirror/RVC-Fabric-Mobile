@@ -129,4 +129,8 @@
     <string name="ui_updating">Aplicando cambios…</string>
     <string name="ui_convert">Archivos</string>
     <string name="ui_upgrade_bridge">Actualiza el puente del PC a v2 para controlar la escucha y la reducción de ruido.</string>
+    <string name="ui_error_address">Dirección del PC no válida. Introduzca el nombre de host o la IP y el puerto.</string>
+    <string name="ui_error_bridge_busy">El PC está conectado a otro teléfono. Desconéctelo primero.</string>
+    <string name="ui_error_duration">El audio supera los 10 minutos. Elija un archivo más corto.</string>
+    <string name="ui_error_microphone">Micrófono no disponible. Revise los permisos y vuelva a conectar.</string>
 </resources>

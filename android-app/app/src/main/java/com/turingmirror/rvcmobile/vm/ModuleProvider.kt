@@ -14,7 +14,7 @@ class ModuleProvider : ContentProvider() {
         val prefs = ctx.getSharedPreferences("mobile", 0)
         val packages = ctx.packageManager.getPackagesForUid(Binder.getCallingUid()) ?: emptyArray()
         val allowed = prefs.getString("targets", DEFAULT_TARGETS)!!.split(',').map { it.trim() }.toSet()
-        val enabled = prefs.getBoolean("inject", false) && packages.any { it in allowed }
+        val enabled = prefs.getBoolean("inject", false) && com.turingmirror.rvcmobile.service.MobileSession.active && packages.any { it in allowed }
         return Bundle().apply {
             putBoolean("enabled", enabled)
             if (enabled) putString("socket", ModuleBroker.SOCKET)

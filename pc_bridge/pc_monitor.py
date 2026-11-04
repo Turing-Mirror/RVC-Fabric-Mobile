@@ -44,7 +44,7 @@ class PcmBuffer:
 
 
 class PcMonitor:
-    def __init__(self, device, rate, frame, buffer_seconds=0.5):
+    def __init__(self, device, rate, frame, buffer_seconds=2.0):
         import sounddevice as sd
         self.buffer = PcmBuffer(int(rate*buffer_seconds))
         self.stream = sd.OutputStream(device=device, samplerate=rate, channels=1,

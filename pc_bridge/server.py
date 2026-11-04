@@ -1,4 +1,4 @@
-"""Mobile Bridge v2: authenticated WebSocket audio/control + HTTP media jobs."""
+"""Mobile Bridge v3: authenticated WebSocket audio/control + HTTP media jobs."""
 from __future__ import annotations
 import argparse
 import asyncio
@@ -7,10 +7,12 @@ import contextlib
 import json
 import logging
 import secrets
+import re
 import sys
 import time
 import uuid
 import wave
+import ssl
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -19,30 +21,34 @@ from aiohttp import web, WSMsgType
 
 from .catalog import Catalog, read_json
 from .engine_rvc import RvcEngine, PassthroughEngine
+from .desktop_process import DesktopEngine
 from .media import Mixer, decode
 
 RATE = 48000
 FRAME = 960
 PROTOCOL = 1
+MAX_UPLOAD_BYTES = 64 * 1024 * 1024
+MAX_JOBS = 128
+CACHE_DAYS = 7
 
 
 @web.middleware
 async def authentication(request, handler):
     server = request.app["bridge"]
-    if not secrets.compare_digest(request.headers.get("Authorization", ""), "Bearer " + server.token):
+    if not secrets.compare_digest(request.headers.get("Authorization", "").encode(), ("Bearer " + server.token).encode()):
         raise web.HTTPUnauthorized()
     try:
         return await handler(request)
-    except (KeyError, ValueError) as exc:
+    except (KeyError, ValueError, TypeError) as exc:
         raise web.HTTPBadRequest(text=str(exc))
 
 
 class BridgeServer:
-    def __init__(self, root, token=None, diagnostic=False, output_device=None, work=None, input_denoise=False):
+    def __init__(self, root, token=None, diagnostic=False, output_device=None, work=None, input_denoise=False, desktop_process=False):
         self.catalog = Catalog(root)
         self.token = token or secrets.token_hex(8).upper()
         self.diagnostic = diagnostic
-        self.engine = PassthroughEngine() if diagnostic else RvcEngine(
+        self.engine = PassthroughEngine() if diagnostic else (DesktopEngine if desktop_process else RvcEngine)(
             self.catalog, overrides={"I_noise_reduce": True} if input_denoise else None)
         self.mixer = Mixer()
         self.work = Path(work or self.catalog.root / "User_Data/mobile").resolve()
@@ -61,14 +67,26 @@ class BridgeServer:
         self.output_device = output_device
         self.output = None
         self.last_audio = time.monotonic()
+        self.stop_revision = 0
+        self.operation_lock = None
+        self.session_id = uuid.uuid4().hex
 
     async def compute(self, fn, *args):
-        return await asyncio.get_running_loop().run_in_executor(self.executor, fn, *args)
+        future = asyncio.get_running_loop().run_in_executor(self.executor, fn, *args)
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            # A native inference call cannot be interrupted. Keep ownership until
+            # it finishes so the next session cannot observe half-loaded state.
+            with contextlib.suppress(Exception):
+                await future
+            raise
 
     def app(self):
-        app = web.Application(middlewares=[authentication], client_max_size=64*1024*1024)
+        app = web.Application(middlewares=[authentication], client_max_size=MAX_UPLOAD_BYTES)
         app["bridge"] = self
         app.router.add_get("/v1/ws", self.websocket)
+        app.router.add_get("/v1/health", self.health)
         app.router.add_post("/v1/uploads", self.upload)
         app.router.add_post("/v1/jobs", self.create_job)
         app.router.add_get("/v1/jobs/{id}", self.job_status)
@@ -82,6 +100,13 @@ class BridgeServer:
         # Python 3.9 binds queues at construction, before web.run_app replaces
         # the CLI's event loop. Create it in the loop that actually serves audio.
         self.input = asyncio.Queue(maxsize=100)
+        self.operation_lock = asyncio.Lock()
+        # Only bridge-owned, expired cache files are eligible for removal.
+        cutoff = time.time() - CACHE_DAYS * 86400
+        for path in self.work.iterdir():
+            if re.fullmatch(r"[0-9a-f]{32}(?:\.input|-(?:original|[0-9a-f]{24})\.wav)", path.name):
+                if path.is_file() and path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
         if self.output_device:
             from .pc_monitor import PcMonitor
             self.output = PcMonitor(self.output_device, RATE, FRAME)
@@ -106,13 +131,14 @@ class BridgeServer:
         if ws is None or ws.closed:
             return False
         try:
-            await getattr(ws, method)(payload)
+            await asyncio.wait_for(getattr(ws, method)(payload), timeout=3)
             return True
-        except ConnectionError:
+        except (ConnectionError, asyncio.TimeoutError):
             # A peer can disconnect between the closed check and the write.
             # That session ending must not terminate a shared background loop.
             if self.owner is ws:
                 self.running = False
+                self.stop_revision += 1
                 self.clear_audio()
             with contextlib.suppress(ConnectionError):
                 await ws.close()
@@ -122,10 +148,14 @@ class BridgeServer:
         self.running = False
         for job in self.jobs.values():
             job["cancel"] = True
-        for task in self.tasks:
+        if self.owner is not None:
+            await self.owner.close()
+        for task in list(self.tasks):
             task.cancel()
-        await asyncio.gather(*self.tasks, return_exceptions=True)
-        self.executor.shutdown(wait=True, cancel_futures=True)
+        await asyncio.gather(*list(self.tasks), return_exceptions=True)
+        await asyncio.to_thread(self.executor.shutdown, wait=True, cancel_futures=True)
+        if hasattr(self.engine, "close"):
+            await asyncio.to_thread(self.engine.close)
         if self.output:
             self.output.stop()
             self.output.close()
@@ -142,7 +172,9 @@ class BridgeServer:
     def snapshot(self):
         return {"type": "status", "running": self.running, "voice": self.engine.voice_id,
                 "profile": self.engine.profile, "proc_ms": round(self.proc_ms, 1),
-                "buffer_ms": self.input.qsize()*20, "drops": self.drops,
+                "buffer_ms": round(self.input.qsize()*20 + len(self.pending)*1000/RATE, 1), "drops": self.drops,
+                "session_id": self.session_id,
+                "converting": self.job_active(),
                 "tracks": self.mixer.status(), "diagnostic": self.diagnostic,
                 "pc_monitor": {"enabled": self.output is not None, "device": self.output_device or ""},
                 "settings": {k: self.engine.settings.get(k) for k in
@@ -156,8 +188,18 @@ class BridgeServer:
             return [{"id": d["name"] + ", " + apis[d["hostapi"]]["name"], "name": d["name"],
                      "host": apis[d["hostapi"]]["name"], "default": i == default}
                     for i, d in enumerate(sd.query_devices()) if d["max_output_channels"] > 0]
-        except (ImportError, OSError, RuntimeError):
+        except Exception:
+            logging.getLogger(__name__).exception("Cannot enumerate PC outputs")
             return []
+
+    def job_active(self):
+        return any(j["state"] in ("queued", "running") for j in self.jobs.values())
+
+    async def health(self, request):
+        return web.json_response({"version": "v3", "protocol": PROTOCOL,
+                                  "session_id": self.session_id, "diagnostic": self.diagnostic,
+                                  "workers_ok": all(not t.done() for t in self.tasks),
+                                  "connected": self.owner is not None, "running": self.running})
 
     async def set_monitor(self, enabled, device=None):
         old, self.output = self.output, None
@@ -186,14 +228,28 @@ class BridgeServer:
             return ws
         self.owner = ws
         self.last_audio = time.monotonic()
-        await ws.send_json({"type": "welcome", "protocol": PROTOCOL, "sample_rate": RATE,
+        commands = asyncio.Queue(maxsize=32)
+        async def control_loop():
+            while True:
+                command = await commands.get()
+                try:
+                    reply = await self.command(command)
+                    await ws.send_json(reply | {"request_id": command.get("request_id")})
+                except (ConnectionError, asyncio.CancelledError):
+                    raise
+                except Exception as exc:
+                    await ws.send_json({"type": "error", "code": str(exc), "request_id": command.get("request_id")})
+        control = None
+        try:
+            await ws.send_json({"type": "welcome", "protocol": PROTOCOL, "sample_rate": RATE,
                             "frame_samples": FRAME, "voices": self.catalog.voices(),
                             "clips": self.catalog.audio(), "diagnostic": self.diagnostic,
                             "output_devices": devices,
                             "capabilities": ["pc_monitor", "input_denoise"],
+                            "session_id": self.session_id,
                             "desktop_version": read_json(self.catalog.root / "app/package.json").get("version", "")})
-        await ws.send_json(self.snapshot())
-        try:
+            await ws.send_json(self.snapshot())
+            control = asyncio.create_task(control_loop())
             async for msg in ws:
                 if msg.type == WSMsgType.BINARY:
                     if len(msg.data) != FRAME*2:
@@ -208,11 +264,24 @@ class BridgeServer:
                     command = {}
                     try:
                         command = json.loads(msg.data)
-                        reply = await self.command(command)
-                        await ws.send_json(reply | {"request_id": command.get("request_id")})
+                        if not isinstance(command, dict) or not isinstance(command.get("type"), str):
+                            command = {}
+                            raise ValueError("invalid_command")
+                        # Stop must remain responsive while a model is loading or a job is running.
+                        if command["type"] == "stop":
+                            reply = await self.command(command)
+                            await ws.send_json(reply | {"request_id": command.get("request_id")})
+                        elif commands.full():
+                            raise ValueError("command_busy")
+                        else:
+                            commands.put_nowait(command)
                     except Exception as exc:
                         await ws.send_json({"type": "error", "code": str(exc), "request_id": command.get("request_id")})
         finally:
+            self.stop_revision += 1
+            if control is not None:
+                control.cancel()
+                await asyncio.gather(control, return_exceptions=True)
             if self.owner is ws:
                 self.running = False
                 self.clear_audio()
@@ -221,6 +290,17 @@ class BridgeServer:
         return ws
 
     async def command(self, m):
+        if m["type"] == "stop":
+            self.stop_revision += 1
+            self.running = False
+            self.clear_audio()
+            return self.snapshot()
+        if m["type"] in ("select", "settings", "start") and self.job_active():
+            raise ValueError("conversion_busy")
+        async with self.operation_lock:
+            return await self._command(m)
+
+    async def _command(self, m):
         op = m["type"]
         if op == "refresh":
             await self.compute(self.catalog.refresh)
@@ -231,18 +311,19 @@ class BridgeServer:
                 raise ValueError("invalid_setting")
             await self.set_monitor(m["enabled"], m.get("device"))
             return self.snapshot()
-        if op in ("select", "settings", "start") and any(j["state"] in ("queued", "running") for j in self.jobs.values()):
+        if op in ("select", "settings", "start") and self.job_active():
             raise ValueError("conversion_busy")
         if op == "select":
             if self.diagnostic:
                 raise ValueError("diagnostic_mode")
             was_running = self.running
+            revision = self.stop_revision
             self.running = False
             self.clear_audio()
             try:
                 await self.compute(self.engine.select, m["voice"], m.get("profile", ""), {})
             finally:
-                self.running = was_running and self.engine.stream is not None
+                self.running = was_running and revision == self.stop_revision and self.engine.stream is not None
             return self.snapshot()
         if op == "settings":
             if self.diagnostic:
@@ -259,6 +340,7 @@ class BridgeServer:
                 low, high = ranges[k]
                 patch[k] = max(low, min(high, float(value)))
             was_running = self.running
+            revision = self.stop_revision
             self.running = False
             self.clear_audio()
             try:
@@ -267,16 +349,18 @@ class BridgeServer:
                 await self.compute(self.engine.select, self.engine.voice_id, self.engine.profile,
                                    self.engine.settings | patch)
             finally:
-                self.running = was_running
+                self.running = was_running and revision == self.stop_revision
             return self.snapshot()
         if op == "start":
             if any(task.done() for task in self.tasks):
                 raise RuntimeError("bridge_worker_failed")
             if not self.engine.voice_id:
                 raise ValueError("select_voice_first")
-            await self.compute(self.engine.reset)
+            self.running = False
+            revision = self.stop_revision
             self.clear_audio()
-            self.running = True
+            await self.compute(self.engine.reset)
+            self.running = revision == self.stop_revision
             self.last_audio = time.monotonic()
         elif op == "stop":
             self.running = False
@@ -309,6 +393,8 @@ class BridgeServer:
                         self.clear_audio()
                     await asyncio.sleep(0.01)
                     continue
+                if generation != self.generation or not self.running:
+                    continue
                 self.pending = np.concatenate((self.pending, block))
                 n = self.engine.block_samples
                 if len(self.pending) < n:
@@ -337,6 +423,7 @@ class BridgeServer:
                     break
                 chunk = frames[offset:offset+FRAME]
                 mixed = self.mixer.mix(chunk)
+                mixed = np.nan_to_num(mixed, nan=0.0, posinf=0.0, neginf=0.0)
                 await self.send_to_owner("send_bytes", (mixed*32767).astype("<i2").tobytes())
                 if self.output:
                     try:
@@ -361,8 +448,8 @@ class BridgeServer:
             with path.open("wb") as out:
                 async for chunk in request.content.iter_chunked(65536):
                     count += len(chunk)
-                    if count > 64*1024*1024:
-                        raise web.HTTPRequestEntityTooLarge(max_size=64*1024*1024, actual_size=count)
+                    if count > MAX_UPLOAD_BYTES:
+                        raise web.HTTPRequestEntityTooLarge(max_size=MAX_UPLOAD_BYTES, actual_size=count)
                     out.write(chunk)
         except BaseException:
             path.unlink(missing_ok=True)
@@ -373,18 +460,22 @@ class BridgeServer:
         if self.diagnostic:
             raise web.HTTPBadRequest(text="rvc_required")
         m = await request.json()
+        if not isinstance(m, dict):
+            raise ValueError("invalid_job")
         name = m["file"]
         if Path(name).name != name or not name.endswith(".input") or not (self.work/name).is_file():
             raise ValueError("unknown_upload")
         voices = m["voices"]
-        if not 1 <= len(voices) <= 8 or any(v not in self.catalog.models for v in voices):
+        if not isinstance(voices, list) or not 1 <= len(voices) <= 8 or any(not isinstance(v, str) or v not in self.catalog.models for v in voices) or len(set(voices)) != len(voices):
             raise ValueError("invalid_voices")
         pitch = float(m.get("pitch", 0))
         if not np.isfinite(pitch) or not -24 <= pitch <= 24:
             raise ValueError("invalid_pitch")
-        if any(j["state"] in ("queued", "running") for j in self.jobs.values()):
+        if self.job_active():
             raise web.HTTPConflict(text="job_busy")
         key = uuid.uuid4().hex
+        while len(self.jobs) >= MAX_JOBS:
+            self.jobs.pop(next(iter(self.jobs)))
         job = {"id": key, "state": "queued", "results": [], "progress": 0,
                "cancel": False, "error": ""}
         self.jobs[key] = job
@@ -394,8 +485,11 @@ class BridgeServer:
         return web.json_response({"id": key})
 
     async def convert(self, job, source, voices, pitch):
+        async with self.operation_lock:
+            await self._convert(job, source, voices, pitch)
+
+    async def _convert(self, job, source, voices, pitch):
         previous = (self.engine.voice_id, self.engine.profile, self.engine.settings.copy())
-        was_running = self.running
         self.running = False
         self.clear_audio()
         job["state"] = "running"
@@ -409,29 +503,46 @@ class BridgeServer:
                     break
                 await self.compute(self.engine.select, voice, "", {"pitch": pitch})
                 n = self.engine.block_samples
-                parts = []
-                for offset in range(0, len(pcm), n):
-                    if job["cancel"]:
-                        break
-                    block = np.pad(pcm[offset:offset+n], (0, max(0, n-len(pcm[offset:offset+n]))))
-                    parts.append(await self.compute(self.engine.process, block))
-                    job["progress"] = round((i + min(1, (offset+n)/max(1, len(pcm)))) / len(voices), 3)
-                if job["cancel"]:
-                    break
                 name = job["id"] + "-" + voice + ".wav"
-                self.write_wav(self.work/name, np.concatenate(parts)[:len(pcm)] if parts else pcm)
+                destination = self.work/name
+                try:
+                    with wave.open(str(destination), "wb") as out:
+                        out.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+                        for offset in range(0, len(pcm), n):
+                            if job["cancel"]:
+                                break
+                            block = pcm[offset:offset+n]
+                            result = await self.compute(self.engine.process, np.pad(block, (0, n-len(block))))
+                            samples = np.nan_to_num(np.asarray(result)[:len(block)], nan=0.0, posinf=0.0, neginf=0.0)
+                            out.writeframesraw((np.clip(samples, -1, 1)*32767).astype("<i2").tobytes())
+                            job["progress"] = round((i + min(1, (offset+n)/max(1, len(pcm)))) / len(voices), 3)
+                except BaseException:
+                    destination.unlink(missing_ok=True)
+                    raise
+                if job["cancel"]:
+                    destination.unlink(missing_ok=True)
+                    break
                 job["results"].append({"voice": voice, "name": self.catalog.models[voice]["name"], "file": name})
-            job["state"] = "cancelled" if job["cancel"] else "done"
+            outcome = "cancelled" if job["cancel"] else "done"
         except Exception as exc:
-            job.update(state="error", error=str(exc))
+            outcome = "error"
+            job["error"] = str(exc)
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
         finally:
             try:
                 if previous[0]:
                     await self.compute(self.engine.select, *previous)
-                self.running = was_running and bool(previous[0])
+                else:
+                    self.engine.voice_id, self.engine.profile, self.engine.settings = "", "", {}
+                    self.engine.stream = None
+                self.running = False
                 self.clear_audio()
             except Exception as exc:
                 job["restore_error"] = str(exc)
+                self.running = False
+            job["state"] = outcome
 
     @staticmethod
     def write_wav(path, pcm):
@@ -440,10 +551,16 @@ class BridgeServer:
             out.writeframes((np.clip(pcm, -1, 1)*32767).astype("<i2").tobytes())
 
     async def job_status(self, request):
-        return web.json_response(self.jobs[request.match_info["id"]])
+        job = self.jobs.get(request.match_info["id"])
+        if job is None:
+            raise web.HTTPNotFound(text="unknown_job")
+        return web.json_response(job)
 
     async def cancel_job(self, request):
-        self.jobs[request.match_info["id"]]["cancel"] = True
+        job = self.jobs.get(request.match_info["id"])
+        if job is None:
+            raise web.HTTPNotFound(text="unknown_job")
+        job["cancel"] = True
         return web.json_response({"ok": True})
 
     async def download(self, request):
@@ -456,20 +573,37 @@ class BridgeServer:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="RVC Fabric Mobile Bridge v1")
+    parser = argparse.ArgumentParser(description="RVC Fabric Mobile Bridge v3")
     parser.add_argument("--root", type=Path, required=True, help="RVC Fabric desktop directory")
     parser.add_argument("--token")
+    parser.add_argument("--token-file", type=Path, help="reuse a private pairing code between restarts")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--diagnostic", action="store_true", help="raw audio only, no RVC")
     parser.add_argument("--output-device", help="optional exact PC output device name")
     parser.add_argument("--input-denoise", action="store_true", help="enable desktop RVC input noise reduction")
+    parser.add_argument("--desktop-process", action="store_true", help="isolate desktop inference in its embedded Runtime")
+    parser.add_argument("--tls-cert", type=Path)
+    parser.add_argument("--tls-key", type=Path)
     args = parser.parse_args()
+    if not args.token and args.token_file:
+        if args.token_file.is_file():
+            args.token = args.token_file.read_text(encoding="utf-8").strip()
+            if not args.token: parser.error("Pairing file is empty")
+        else:
+            args.token_file.parent.mkdir(parents=True, exist_ok=True)
+            args.token = secrets.token_hex(8).upper()
+            args.token_file.write_text(args.token, encoding="utf-8")
     server = BridgeServer(args.root, args.token, args.diagnostic, args.output_device,
-                          input_denoise=args.input_denoise)
-    print("Mobile Bridge v2 | port:", args.port, "| pairing code:", server.token, flush=True)
+                          input_denoise=args.input_denoise, desktop_process=args.desktop_process)
+    tls = None
+    if args.tls_cert or args.tls_key:
+        if not (args.tls_cert and args.tls_key): parser.error("Both --tls-cert and --tls-key are required")
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(args.tls_cert, args.tls_key)
+    print("Mobile Bridge v3 | port:", args.port, "| pairing code:", server.token, flush=True)
     print("PC output:", args.output_device or "off", "| input denoise:", args.input_denoise, flush=True)
-    web.run_app(server.app(), host=args.host, port=args.port)
+    web.run_app(server.app(), host=args.host, port=args.port, ssl_context=tls)
 
 
 if __name__ == "__main__":

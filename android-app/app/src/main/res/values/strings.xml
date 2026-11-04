@@ -129,4 +129,8 @@
     <string name="ui_updating">Applying changes…</string>
     <string name="ui_convert">Files</string>
     <string name="ui_upgrade_bridge">Update the PC bridge to v2 to control PC monitoring and input noise reduction.</string>
+    <string name="ui_error_address">Invalid PC address. Enter a host name or IP address and port.</string>
+    <string name="ui_error_bridge_busy">The PC is connected to another phone. Disconnect it first.</string>
+    <string name="ui_error_duration">Audio exceeds 10 minutes. Choose a shorter file.</string>
+    <string name="ui_error_microphone">Microphone unavailable. Check microphone access and reconnect.</string>
 </resources>

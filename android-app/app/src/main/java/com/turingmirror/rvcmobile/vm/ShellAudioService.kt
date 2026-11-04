@@ -18,7 +18,7 @@ class ShellAudioService : IShellAudio.Stub() {
     private var manager: AudioManager? = null
     private var policy: Any? = null
 
-    override fun startAudio(presets: IntArray): String {
+    @Synchronized override fun startAudio(presets: IntArray): String {
         stopAudio()
         if (Build.VERSION.SDK_INT < 33) return "android_13_required"
         return try {
@@ -92,13 +92,13 @@ class ShellAudioService : IShellAudio.Stub() {
         }
     }
 
-    override fun offer(bytes: ByteArray) {
+    @Synchronized override fun offer(bytes: ByteArray) {
         if (!running || bytes.size != 1920) return
         val pcm = ShortArray(960)
         java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm)
         queues.forEach { frames -> if (!frames.offer(pcm)) { frames.clear(); frames.offer(pcm) } }
     }
-    override fun stopAudio() {
+    @Synchronized override fun stopAudio() {
         running = false
         tracks.forEach { runCatching { it.pause(); it.flush() } }
         workers.forEach {it.interrupt()}; workers.forEach {it.join(1000)}; workers.clear()

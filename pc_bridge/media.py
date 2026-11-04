@@ -6,16 +6,25 @@ from pathlib import Path
 import numpy as np
 
 
-def decode(path, sr, root):
+MAX_AUDIO_SECONDS = 600
+
+
+def decode(path, sr, root, max_seconds=MAX_AUDIO_SECONDS):
     ffmpeg = root / "ffmpeg.exe"
     if not ffmpeg.is_file():
         ffmpeg = Path(shutil.which("ffmpeg") or "")
     if not ffmpeg.is_file():
         raise RuntimeError("audio_tools_missing")
-    result = subprocess.run([str(ffmpeg), "-v", "error", "-i", str(path), "-f", "f32le",
+    result = subprocess.run([str(ffmpeg), "-nostdin", "-v", "error", "-i", str(path),
+                             "-t", str(max_seconds + 1), "-f", "f32le",
                              "-ac", "1", "-ar", str(sr), "pipe:1"], capture_output=True,
                             check=True, timeout=180)
-    return np.frombuffer(result.stdout, dtype="<f4").copy()
+    pcm = np.frombuffer(result.stdout, dtype="<f4")
+    if len(pcm) > sr * max_seconds:
+        raise ValueError("audio_too_long")
+    if not len(pcm):
+        raise ValueError("empty_audio")
+    return np.nan_to_num(pcm, nan=0.0, posinf=0.0, neginf=0.0)
 
 
 class Mixer:

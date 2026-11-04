@@ -3,8 +3,9 @@
 # 分两档：上面两个是跑起来就必须有的，下面那个只有 `simulate_phone.py --wav`
 # （拿一个真实音频文件当输入）才用得到 —— 自检默认用合成扫频音，落盘走标准
 # 库的 wave，不需要它。
-numpy>=1.24
-aiohttp>=3.9,<4
+numpy>=1.24,<3
+aiohttp==3.14.5
+sounddevice>=0.5,<0.6
 
 # 可选：仅 tests/simulate_phone.py --wav 需要
 # soundfile>=0.12

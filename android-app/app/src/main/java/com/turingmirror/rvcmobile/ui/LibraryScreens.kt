@@ -25,7 +25,6 @@ import kotlin.math.roundToInt
     LaunchedEffect(recording, recordStarted) {
         while (recording) {
             elapsed = (System.currentTimeMillis() - recordStarted) / 1000
-            if (!MobileSession.audio.recording) { actions.record(); break }
             delay(1000)
         }
     }

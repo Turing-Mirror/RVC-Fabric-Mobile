@@ -129,4 +129,8 @@
     <string name="ui_updating">正在套用設定…</string>
     <string name="ui_convert">轉換</string>
     <string name="ui_upgrade_bridge">請更新電腦橋接至 v2，才能控制電腦監聽與輸入降噪。</string>
+    <string name="ui_error_address">電腦位址無效，請填寫主機名稱或 IP 位址及連接埠。</string>
+    <string name="ui_error_bridge_busy">電腦已連接其他手機，請先中斷該連線。</string>
+    <string name="ui_error_duration">音訊超過 10 分鐘，請選擇較短的檔案。</string>
+    <string name="ui_error_microphone">麥克風無法使用，請檢查權限並重新連接。</string>
 </resources>

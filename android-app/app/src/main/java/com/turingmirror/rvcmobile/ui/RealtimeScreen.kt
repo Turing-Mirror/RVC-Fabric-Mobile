@@ -34,7 +34,7 @@ import kotlin.math.roundToInt
         pitch = settings.optDouble("pitch", 0.0).toFloat()
         gain = settings.optDouble("out_gain_db", 0.0).toFloat()
     }
-    LaunchedEffect(pc.optString("device")) { if (pc.optString("device").isNotEmpty()) device = pc.optString("device") }
+    LaunchedEffect(pc.optString("device")) { device = pc.optString("device") }
     Section(stringResource(R.string.voice_title)) {
         if (conversionBusy) Text(stringResource(R.string.ui_error_busy), style = MaterialTheme.typography.bodySmall)
         Text(voice?.optString("name") ?: stringResource(R.string.ui_no_voice), style = MaterialTheme.typography.headlineSmall)

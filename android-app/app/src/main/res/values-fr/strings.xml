@@ -129,4 +129,8 @@
     <string name="ui_updating">Application des réglages…</string>
     <string name="ui_convert">Fichiers</string>
     <string name="ui_upgrade_bridge">Mettez le pont du PC à jour vers v2 pour régler le retour audio et la réduction du bruit.</string>
+    <string name="ui_error_address">Adresse du PC invalide. Saisissez le nom du serveur ou son adresse IP et le port.</string>
+    <string name="ui_error_bridge_busy">Le PC est connecté à un autre téléphone. Déconnectez-le d’abord.</string>
+    <string name="ui_error_duration">La durée dépasse 10 minutes. Choisissez un fichier plus court.</string>
+    <string name="ui_error_microphone">Microphone indisponible. Vérifiez les autorisations et reconnectez-vous.</string>
 </resources>

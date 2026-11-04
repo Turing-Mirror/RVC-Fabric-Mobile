@@ -49,6 +49,14 @@ class RvcEngine:
             stream._io_device = torch.device("cpu")
             from tools.realtime_block import build_stream
             build_stream(stream)
+        # Compile/prime inference before acknowledging selection. Otherwise the
+        # first microphone block can spend seconds warming GPU kernels while
+        # live input accumulates and overflows its bounded queue.
+        n = int(stream.block_frame)
+        warmup = (0.02*np.sin(2*np.pi*220*np.arange(n)/self.sr)).astype(np.float32)
+        stream.feed(warmup)
+        from tools.realtime_block import build_stream
+        build_stream(stream)
         self.rvc, self.stream = rvc, stream
         resolved_profile = profile or str(model["side"].get("active_profile") or "")
         self.voice_id, self.profile, self.settings = voice, resolved_profile, cfg

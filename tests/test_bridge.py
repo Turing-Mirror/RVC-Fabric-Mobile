@@ -41,6 +41,26 @@ class Libraries(unittest.TestCase):
         np.testing.assert_allclose(mixer.mix(np.zeros(3)), [0.1,0.2,0])
         self.assertEqual(mixer.status(), [])
 
+    def test_same_filename_in_separate_voice_packs_is_not_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("one", "two"):
+                folder = Path(tmp)/"User_Data/models"/name
+                folder.mkdir(parents=True)
+                (folder/"model.pth").touch()
+            self.assertEqual(len(Catalog(tmp).voices()), 2)
+
+    def test_decoder_rejects_duration_over_limit(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from pc_bridge.media import decode
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/"ffmpeg.exe").touch()
+            result = SimpleNamespace(stdout=np.zeros(48001, dtype="<f4").tobytes())
+            with patch("pc_bridge.media.subprocess.run", return_value=result) as run:
+                with self.assertRaisesRegex(ValueError, "audio_too_long"):
+                    decode(Path(tmp)/"file", 48000, Path(tmp), max_seconds=1)
+                self.assertIn("-t", run.call_args.args[0])
+
 
 class Startup(unittest.TestCase):
     def test_construct_before_run_uses_serving_event_loop(self):
@@ -178,6 +198,75 @@ class Transport(unittest.IsolatedAsyncioTestCase):
                         break
             else:
                 self.fail("no correlated command error")
+
+    async def test_malformed_commands_do_not_drop_session(self):
+        async with self.http.ws_connect(self.url+"/v1/ws") as ws:
+            await ws.receive_json()
+            for payload in ([], None, 3, "bad", {"type": []}):
+                await ws.send_json(payload)
+                for _ in range(50):
+                    event = await asyncio.wait_for(ws.receive(), 2)
+                    if event.type == 1 and json.loads(event.data).get("type") == "error":
+                        break
+                else: self.fail("invalid command did not return an error")
+            await ws.send_json({"type": "ping", "request_id": "after-invalid"})
+            for _ in range(50):
+                event = await asyncio.wait_for(ws.receive(), 2)
+                if event.type == 1 and json.loads(event.data).get("request_id") == "after-invalid": break
+            else: self.fail("session stopped after invalid commands")
+
+    async def test_stop_during_model_load_is_not_undone(self):
+        import threading
+        started, release = threading.Event(), threading.Event()
+        class Engine:
+            voice_id, profile, settings, stream = "old", "", {}, True
+            def select(self, *args): started.set(); release.wait(3)
+        self.server.engine = Engine()
+        self.server.diagnostic = False
+        self.server.running = True
+        load = asyncio.create_task(self.server.command({"type": "select", "voice": "next"}))
+        await asyncio.to_thread(started.wait, 2)
+        await self.server.command({"type": "stop"})
+        release.set()
+        await load
+        self.assertFalse(self.server.running)
+
+    async def test_file_conversion_never_restarts_microphone(self):
+        class Engine:
+            voice_id, profile, settings, stream, block_samples = "a", "", {}, True, 12000
+            def select(self, voice, profile="", patch=None): self.voice_id = voice
+            def process(self, pcm): return pcm.copy()
+        from unittest.mock import patch
+        self.server.engine = Engine()
+        self.server.diagnostic = False
+        self.server.catalog.models = {"a": {"name": "A"}, "b": {"name": "B"}}
+        self.server.running = True
+        job = {"id": "stopped", "state": "queued", "results": [], "cancel": False}
+        self.server.jobs[job["id"]] = job
+        with patch("pc_bridge.server.decode", return_value=np.ones(24000, dtype=np.float32)*.1):
+            await self.server.convert(job, Path(self.tmp.name)/"test.input", ["b"], 0)
+        self.assertFalse(self.server.running)
+        self.assertFalse(self.server.job_active())
+        self.assertEqual(self.server.engine.voice_id, "a")
+        self.assertEqual(job["state"], "done")
+
+    async def test_stopped_generation_does_not_reprocess_late_input(self):
+        from unittest.mock import Mock
+        self.server.engine.process = Mock(side_effect=AssertionError("stale input reached engine"))
+        self.server.running = True
+        await asyncio.sleep(.02)
+        await self.server.command({"type": "stop"})
+        for _ in range(13): self.server.input.put_nowait(np.ones(FRAME, dtype=np.float32))
+        await asyncio.sleep(.08)
+        self.server.engine.process.assert_not_called()
+
+    async def test_health_and_unknown_job(self):
+        async with self.http.get(self.url+"/v1/health") as response:
+            data = await response.json()
+            self.assertTrue(data["workers_ok"])
+            self.assertEqual(data["session_id"], self.server.session_id)
+        async with self.http.get(self.url+"/v1/jobs/missing") as response:
+            self.assertEqual(response.status, 404)
 
     async def test_closed_audio_transport_does_not_kill_worker(self):
         class ClosingSocket:

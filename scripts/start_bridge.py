@@ -1,6 +1,5 @@
-"""Launch with desktop's embedded Python, whose ._pth ignores PYTHONPATH."""
+"""Launch an isolated modern network service and the desktop inference worker."""
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +13,12 @@ def main():
     if not python.is_file():
         parser.error("Desktop Runtime/python.exe not found")
     mobile = Path(__file__).resolve().parents[1]
+    network = mobile / ".local/bridge-venv/Scripts/python.exe"
+    if not network.is_file():
+        parser.error("Run scripts/setup_bridge.ps1 first")
     code = "import sys; sys.path.insert(0, " + repr(str(mobile)) + "); from pc_bridge.server import main; main()"
-    return subprocess.call([str(python), "-u", "-c", code, "--root", str(root), *extra], cwd=mobile)
+    if not any(arg in ("--token", "--token-file") or arg.startswith(("--token=", "--token-file=")) for arg in extra):
+        extra += ["--token-file", str(mobile / ".local/pairing.token")]
+    return subprocess.call([str(network), "-u", "-c", code, "--root", str(root), "--desktop-process", *extra], cwd=mobile)
 
 if __name__ == "__main__": sys.exit(main())

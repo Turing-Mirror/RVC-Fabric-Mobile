@@ -21,6 +21,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import com.turingmirror.rvcmobile.R
 
 @Composable fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -67,7 +69,7 @@ import com.turingmirror.rvcmobile.R
             Text(label, style = MaterialTheme.typography.bodyLarge)
             if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked, onChange, enabled = enabled)
+        Switch(checked, onChange, enabled = enabled, modifier = Modifier.semantics { contentDescription = label })
     }
 }
 
@@ -97,6 +99,8 @@ import com.turingmirror.rvcmobile.R
         (filter == 0 || filter == 1 && it.first in favorites.orEmpty() || filter == 2 && it.first in recent) }
         .let { list -> if (filter == 2) list.sortedBy { recent.indexOf(it.first) } else list }
     val slice = pageSlice(filtered, page, pageSize)
+    val listScroll = rememberScrollState()
+    LaunchedEffect(slice.index, query, filter) { listScroll.scrollTo(0) }
     LaunchedEffect(query, filter, pageSize) { page = 0 }
     val manager = LocalContext.current.getSystemService(WindowManager::class.java)
     val configuration = LocalConfiguration.current
@@ -122,7 +126,7 @@ import com.turingmirror.rvcmobile.R
                 }
                 if (multi) Text(if (selectionLimit == null) stringResource(R.string.ui_selected_total, selected.size)
                     else stringResource(R.string.ui_selected_count, selected.size, selectionLimit))
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Column(Modifier.weight(1f).verticalScroll(listScroll)) {
                     if (slice.total == 0) Text(stringResource(R.string.ui_empty), Modifier.padding(vertical = 24.dp))
                     slice.items.forEach { (id, name) ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable {

@@ -129,4 +129,8 @@
     <string name="ui_updating">設定を適用中…</string>
     <string name="ui_convert">変換</string>
     <string name="ui_upgrade_bridge">パソコンのブリッジを v2 に更新すると、モニターと入力ノイズ低減を操作できます。</string>
+    <string name="ui_error_address">PC のアドレスが無効です。ホスト名または IP アドレスとポートを入力してください。</string>
+    <string name="ui_error_bridge_busy">PC は別のスマートフォンに接続されています。先に切断してください。</string>
+    <string name="ui_error_duration">音声が 10 分を超えています。短いファイルを選んでください。</string>
+    <string name="ui_error_microphone">マイクを使用できません。権限を確認して再接続してください。</string>
 </resources>

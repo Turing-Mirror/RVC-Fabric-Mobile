@@ -91,7 +91,7 @@ import org.json.JSONObject
                 0 -> {
                     ConnectionSection(prefs, state, actions)
                     RealtimeScreen(connected, state == ConnState.RUNNING, pending, voice, settings, status, pageSize,
-                        conversionBusy = job.state in setOf("queued", "running"),
+                        conversionBusy = status.optBoolean("converting") || job.state in setOf("queued", "running"),
                         appInput = stringResource(when {
                             prefs.getBoolean("inject", false) -> R.string.mobile_root
                             prefs.getBoolean("shizuku", false) -> R.string.mobile_shizuku
@@ -136,6 +136,10 @@ import org.json.JSONObject
 
 @Composable private fun ErrorNotice(error: String, disconnected: Boolean, onRetry: () -> Unit, onDismiss: () -> Unit) {
     val message = when {
+        error == "invalid_address" -> R.string.ui_error_address
+        error == "bridge_busy" -> R.string.ui_error_bridge_busy
+        error.contains("audio_too_long") -> R.string.ui_error_duration
+        error == "microphone_failed" -> R.string.ui_error_microphone
         error == "monitor_headphones_required" -> R.string.mobile_monitor_headphones_required
         error == "select_voice_first" || error.contains("model_load") -> R.string.ui_error_voice
         error == "comparison_limit" -> R.string.ui_error_comparison
