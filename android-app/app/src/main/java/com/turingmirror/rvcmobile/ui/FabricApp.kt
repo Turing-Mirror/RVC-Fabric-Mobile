@@ -14,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.turingmirror.rvcmobile.R
 import com.turingmirror.rvcmobile.net.ConnState
+import com.turingmirror.rvcmobile.net.PairingStore
 import com.turingmirror.rvcmobile.service.MobileSession
 import org.json.JSONArray
 import org.json.JSONObject
@@ -136,6 +137,10 @@ import org.json.JSONObject
 
 @Composable private fun ErrorNotice(error: String, disconnected: Boolean, onRetry: () -> Unit, onDismiss: () -> Unit) {
     val message = when {
+        error == "pairing_invalid" -> R.string.pair_invalid
+        error == "pairing_expired" -> R.string.pair_expired
+        error == "microphone_not_ready" -> R.string.pair_microphone_hint
+        error == "desktop_busy" -> R.string.ui_error_bridge_busy
         error == "invalid_address" -> R.string.ui_error_address
         error == "bridge_busy" -> R.string.ui_error_bridge_busy
         error.contains("audio_too_long") -> R.string.ui_error_duration
@@ -162,17 +167,52 @@ import org.json.JSONObject
 }
 
 @Composable private fun ConnectionSection(prefs: SharedPreferences, state: ConnState, actions: MobileActions) {
-    var host by rememberSaveable { mutableStateOf(prefs.getString("host", "").orEmpty()) }
-    var token by rememberSaveable { mutableStateOf(prefs.getString("token", "").orEmpty()) }
+    var revision by remember { mutableIntStateOf(0) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val saved = remember(revision) { PairingStore(prefs).computers() }
+    var host by rememberSaveable(revision) { mutableStateOf(prefs.getString("host", "").orEmpty()) }
+    var token by rememberSaveable(revision) { mutableStateOf(prefs.getString("token", "").orEmpty()) }
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var invitation by rememberSaveable { mutableStateOf("") }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    val microphone by MobileSession.microphone.collectAsState()
     Section(stringResource(R.string.ui_connection)) {
         if (state == ConnState.IDLE || state == ConnState.ERROR || state == ConnState.CONNECTING) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ actions.scanPairing() }, enabled = state != ConnState.CONNECTING) { Text(stringResource(R.string.pair_scan)) }
+                OutlinedButton({ actions.importPairing() }, enabled = state != ConnState.CONNECTING) { Text(stringResource(R.string.pair_image)) }
+            }
+            TextButton({ manual = !manual }) { Text(stringResource(R.string.pair_manual)) }
+            if (manual) {
+                OutlinedTextField(invitation, { invitation = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pair_payload)) }, maxLines = 3)
+                Button({ actions.pair(invitation) }, enabled = invitation.isNotBlank() && state != ConnState.CONNECTING) { Text(stringResource(R.string.pair_action)) }
             OutlinedTextField(host, { host = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.server_address_label)) }, singleLine = true)
             OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pairing_code_label)) }, singleLine = true)
             Text(stringResource(R.string.ui_connection_help), style = MaterialTheme.typography.bodySmall)
             Button({ actions.connect(host, token) }, Modifier.fillMaxWidth(),
                 enabled = host.isNotBlank() && token.isNotBlank() && state != ConnState.CONNECTING) { Text(stringResource(R.string.action_connect)) }
+            }
+            val pages = maxOf(1, (saved.size + 4) / 5)
+            val current = page.coerceAtMost(pages - 1)
+            saved.drop(current * 5).take(5).forEach { computer ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton({ actions.connect(computer.endpoint, computer.token) }, enabled = state != ConnState.CONNECTING) { Text(computer.name) }
+                    TextButton({ actions.forgetComputer(computer.id) }) { Text(stringResource(R.string.pair_forget)) }
+                }
+            }
+            if (pages > 1) Row { pageWindow(current, pages).forEach { index ->
+                TextButton({ page = index }, enabled = index != current) { Text((index + 1).toString()) }
+            } }
         } else {
             Text(host, style = MaterialTheme.typography.bodyMedium)
+            if (MobileSession.client.supports("microphone_control")) {
+                ToggleRow(stringResource(R.string.pair_microphone), microphone, true,
+                    detail = stringResource(R.string.pair_microphone_hint)) { actions.microphone(it) }
+            }
             OutlinedButton({ actions.disconnect() }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_disconnect)) }
         }
     }

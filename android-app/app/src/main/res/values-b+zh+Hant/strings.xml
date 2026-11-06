@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 繁体中文 -->
 <resources>
+    <string name="pair_scan_hint">掃描電腦「其他」頁的二維碼。</string>
+    <string name="pair_scan">掃碼配對</string>
+    <string name="pair_image">匯入圖片</string>
+    <string name="pair_manual">手動配對</string>
+    <string name="pair_payload">配對資訊</string>
+    <string name="pair_action">配對</string>
+    <string name="pair_forget">取消配對</string>
+    <string name="pair_microphone">手機麥克風</string>
+    <string name="pair_microphone_hint">開啟後向電腦傳送麥克風聲音。</string>
+    <string name="pair_invalid">配對資訊無效。</string>
+    <string name="pair_expired">配對資訊已過期，請在電腦上重新產生。</string>
 
     <string name="app_name">RVC Fabric Mobile</string>
 

@@ -15,6 +15,8 @@ import android.content.Context
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONObject
 
 object MobileSession {
     val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -24,7 +26,17 @@ object MobileSession {
     @Volatile var broker: ModuleBroker? = null
     @Volatile var shizuku: ShizukuVirtualMic? = null
     val client = BridgeClient { pcm -> audio.enqueue(pcm); broker?.publish(pcm); shizuku?.offer(pcm) }
-    @Volatile var active = false
+    val microphone = MutableStateFlow(false)
+    var active: Boolean
+        get() = microphone.value
+        set(value) { microphone.value = value }
+    var preferences: android.content.SharedPreferences? = null
+    init {
+        client.phoneStatus = {
+            JSONObject().put("microphone_ready", active).put("monitor", audio.monitoring.value)
+                .put("root", active && preferences?.getBoolean("inject", false) == true).put("shizuku", shizuku != null)
+        }
+    }
     fun useShizuku(context: Context, enabled: Boolean) {
         shizuku?.stop(); shizuku = null
         if (enabled) shizuku = ShizukuVirtualMic(context) {client.error.value=it}.also {it.start()}
@@ -35,6 +47,7 @@ class VcForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private var startJob: Job? = null
     @Volatile private var destroyed = false
+    private var keepConnection = false
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onCreate() {
         super.onCreate()
@@ -64,6 +77,7 @@ class VcForegroundService : Service() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") { MobileSession.client.disconnect(); stopSelf(); return START_NOT_STICKY }
+        keepConnection = intent?.getBooleanExtra("keep_connection", false) == true
         startJob?.cancel()
         startJob = MobileSession.lifecycleScope.launch {
           MobileSession.lifecycleLock.withLock {
@@ -78,7 +92,7 @@ class VcForegroundService : Service() {
                 if (getSharedPreferences("mobile",0).getBoolean("shizuku",false)) {
                     withContext(Dispatchers.Main) { MobileSession.useShizuku(applicationContext, true) }
                 }
-                MobileSession.client.connect(intent?.getStringExtra("host") ?: "", intent?.getStringExtra("token") ?: "")
+                if (!keepConnection) MobileSession.client.connect(intent?.getStringExtra("host") ?: "", intent?.getStringExtra("token") ?: "")
                 MobileSession.active = true
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { MobileSession.client.fail(e.message ?: "connection_failed"); stopSelf() }
@@ -95,7 +109,7 @@ class VcForegroundService : Service() {
                     MobileSession.audio.stop()
                     MobileSession.broker?.stop(); MobileSession.broker = null
                     MobileSession.shizuku?.stop(); MobileSession.shizuku = null
-                    if (MobileSession.client.state.value != ConnState.ERROR) MobileSession.client.disconnect()
+                    if (!keepConnection && MobileSession.client.state.value != ConnState.ERROR) MobileSession.client.disconnect()
                     MobileSession.active = false; MobileSession.owner = null
                 }
             }

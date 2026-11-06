@@ -26,6 +26,11 @@ data class AccessCheck(val checked: Boolean = false, val root: Boolean = false, 
 interface MobileActions {
     fun connect(host: String, token: String)
     fun disconnect()
+    fun scanPairing()
+    fun importPairing()
+    fun pair(payload: String)
+    fun forgetComputer(id: String)
+    fun microphone(enabled: Boolean)
     fun chooseFile()
     fun record()
     fun convert(voices: List<String>, pitch: Int)

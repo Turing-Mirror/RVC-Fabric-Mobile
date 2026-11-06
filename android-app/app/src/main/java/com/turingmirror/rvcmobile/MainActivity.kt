@@ -18,6 +18,13 @@ import androidx.core.content.FileProvider
 import com.turingmirror.rvcmobile.service.MobileSession
 import com.turingmirror.rvcmobile.service.VcForegroundService
 import com.turingmirror.rvcmobile.net.ConnState
+import com.turingmirror.rvcmobile.net.PairingInvitation
+import com.turingmirror.rvcmobile.net.PairingStore
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import com.google.zxing.*
+import com.google.zxing.common.HybridBinarizer
+import android.graphics.BitmapFactory
 import com.turingmirror.rvcmobile.ui.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -31,6 +38,9 @@ class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val client get() = MobileSession.client
     private val prefs by lazy { getSharedPreferences("mobile", 0) }
+    private val pairing by lazy { PairingStore(prefs) }
+    private var pairingInProgress = false
+    private var microphoneOnly = false
     private var player: MediaPlayer? = null
     private var pendingSave: File? = null
     private var installedApps by mutableStateOf(emptyList<TargetApp>())
@@ -44,7 +54,34 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(localized)
     }
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) connect() else client.fail("microphone_permission")
+        if (granted) { if (microphoneOnly) enableMicrophone() else connect() }
+        else client.error.value = "microphone_permission"
+    }
+    private val scanLauncher = registerForActivityResult(ScanContract()) { result ->
+        result.contents?.let { actions.pair(it) }
+    }
+    private val pairingImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    require(bounds.outWidth > 0 && bounds.outHeight > 0) { "pairing_invalid" }
+                    var sample = 1
+                    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+                    val bitmap = contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+                    } ?: error("pairing_invalid")
+                    try {
+                        val pixels = IntArray(bitmap.width * bitmap.height)
+                        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                        val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+                        MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(source)), mapOf(
+                            DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE), DecodeHintType.TRY_HARDER to true)).text
+                    } finally { bitmap.recycle() }
+                }
+            }.onSuccess { actions.pair(it) }.onFailure { client.error.value = "pairing_invalid" }
+        }
     }
     private val saveFile = registerForActivityResult(ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
         val source = pendingSave
@@ -57,6 +94,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MobileSession.preferences = prefs
         loadApps()
         pendingSave = savedInstanceState?.getString("pending_save")?.let { File(it) }
         scope.launch { client.state.collect { if (it == ConnState.RUNNING) actions.stopPlayback() } }
@@ -69,12 +107,41 @@ class MainActivity : ComponentActivity() {
             RvcTheme { FabricApp(prefs, installedApps, job, busy, file, recording, started, access, checking, actions) }
         }
     }
-    private val actions = object : MobileActions {
+    private val actions: MobileActions = object : MobileActions {
         override fun connect(host: String, token: String) {
             prefs.edit().putString("host", host.trim()).putString("token", token.trim()).apply()
             this@MainActivity.connect()
         }
         override fun disconnect() { stopService(Intent(this@MainActivity, VcForegroundService::class.java)); client.disconnect() }
+        override fun scanPairing() { scanLauncher.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt(getString(R.string.pair_scan_hint)).setBeepEnabled(false).setOrientationLocked(false)) }
+        override fun importPairing() { pairingImage.launch("image/*") }
+        override fun pair(payload: String) {
+            if (pairingInProgress) return
+            pairingInProgress = true
+            scope.launch {
+                client.error.value = ""
+                try {
+                    val invitation = PairingInvitation.parse(payload)
+                    val computer = withContext(Dispatchers.IO) { pairing.pair(invitation, android.os.Build.MODEL) }
+                    prefs.edit().putString("host", computer.endpoint).putString("token", computer.token).apply()
+                    connect()
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { client.error.value = e.message ?: "pairing_failed" }
+                finally { pairingInProgress = false }
+            }
+        }
+        override fun forgetComputer(id: String) {
+            val computer = pairing.computers().find { it.id == id }
+            if (computer?.token == prefs.getString("token", "")) {
+                disconnect(); prefs.edit().remove("host").remove("token").apply()
+            }
+            runCatching { pairing.forget(id) }.onFailure { client.error.value = "pairing_failed" }
+        }
+        override fun microphone(enabled: Boolean) {
+            if (enabled) enableMicrophone()
+            else { client.command("stop"); stopService(Intent(this@MainActivity, VcForegroundService::class.java)) }
+        }
         override fun chooseFile() { pickFile.launch(arrayOf("audio/*")) }
         override fun record() {
             stopPlayback()
@@ -91,6 +158,20 @@ class MainActivity : ComponentActivity() {
         override fun setLanguage(tag: String) { prefs.edit().putString("language", tag).apply(); recreate() }
     }
     private fun connect() {
+        val host = prefs.getString("host", "").orEmpty()
+        val token = prefs.getString("token", "").orEmpty()
+        if (pairing.computers().any { it.endpoint == host && it.token == token }) {
+            scope.launch {
+                actions.disconnect()
+                try {
+                    withTimeout(5000) { while (MobileSession.owner != null) delay(25) }
+                    client.connect(host, token)
+                } catch (e: CancellationException) { if (e is TimeoutCancellationException) client.fail("connection_failed") else throw e }
+                catch (e: Exception) { client.fail(e.message ?: "connection_failed") }
+            }
+            return
+        }
+        microphoneOnly = false
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             microphonePermission.launch(Manifest.permission.RECORD_AUDIO); return
         }
@@ -100,6 +181,15 @@ class MainActivity : ComponentActivity() {
             ContextCompat.startForegroundService(this, Intent(this, VcForegroundService::class.java)
                 .putExtra("host", prefs.getString("host", "")).putExtra("token", prefs.getString("token", "")))
         }.onFailure { client.fail(it.message ?: "connection_failed") }
+    }
+    private fun enableMicrophone() {
+        microphoneOnly = true
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            microphonePermission.launch(Manifest.permission.RECORD_AUDIO); return
+        }
+        if (client.state.value !in setOf(ConnState.CONNECTED, ConnState.RUNNING)) return
+        runCatching { ContextCompat.startForegroundService(this, Intent(this, VcForegroundService::class.java).putExtra("keep_connection", true)) }
+            .onFailure { client.error.value = "microphone_failed" }
     }
     private fun loadApps() = scope.launch {
         installedApps = withContext(Dispatchers.IO) {

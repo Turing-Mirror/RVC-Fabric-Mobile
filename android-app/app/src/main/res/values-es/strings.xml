@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Español -->
 <resources>
+    <string name="pair_scan_hint">Escanea el QR en Otros en tu ordenador.</string>
+    <string name="pair_scan">Escanear QR</string>
+    <string name="pair_image">Importar imagen</string>
+    <string name="pair_manual">Vinculación manual</string>
+    <string name="pair_payload">Datos de vinculación</string>
+    <string name="pair_action">Vincular</string>
+    <string name="pair_forget">Olvidar</string>
+    <string name="pair_microphone">Micrófono del teléfono</string>
+    <string name="pair_microphone_hint">Actívalo para enviar el audio al ordenador.</string>
+    <string name="pair_invalid">Los datos de vinculación no son válidos.</string>
+    <string name="pair_expired">Los datos han caducado. Actualízalos en el ordenador.</string>
 
     <string name="app_name">RVC Fabric Mobile</string>
 

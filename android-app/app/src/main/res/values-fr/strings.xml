@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Français -->
 <resources>
+    <string name="pair_scan_hint">Scannez le QR code dans Autres sur votre ordinateur.</string>
+    <string name="pair_scan">Scanner le QR code</string>
+    <string name="pair_image">Importer une image</string>
+    <string name="pair_manual">Association manuelle</string>
+    <string name="pair_payload">Informations d’association</string>
+    <string name="pair_action">Associer</string>
+    <string name="pair_forget">Oublier</string>
+    <string name="pair_microphone">Microphone du téléphone</string>
+    <string name="pair_microphone_hint">Activez-le pour envoyer le son à l’ordinateur.</string>
+    <string name="pair_invalid">Les informations d’association sont invalides.</string>
+    <string name="pair_expired">Les informations ont expiré. Actualisez-les sur l’ordinateur.</string>
 
     <string name="app_name">RVC Fabric Mobile</string>
 

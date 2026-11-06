@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 默认语言包。设备语言没有对应目录时落在这里，所以这一份是英文。 -->
 <resources>
+    <string name="pair_scan_hint">Scan the QR code in Other on your computer.</string>
+    <string name="pair_scan">Scan QR code</string>
+    <string name="pair_image">Import image</string>
+    <string name="pair_manual">Manual pairing</string>
+    <string name="pair_payload">Pairing details</string>
+    <string name="pair_action">Pair</string>
+    <string name="pair_forget">Forget</string>
+    <string name="pair_microphone">Phone microphone</string>
+    <string name="pair_microphone_hint">Enable to send microphone audio to the computer.</string>
+    <string name="pair_invalid">This is not a valid pairing code.</string>
+    <string name="pair_expired">Pairing code expired. Refresh it on the computer.</string>
 
     <string name="app_name">RVC Fabric Mobile</string>
 

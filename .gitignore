@@ -21,6 +21,9 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+.kotlin/
+hs_err_pid*.log
+replay_pid*.log
 
 # OS / editors
 .DS_Store

@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Русский -->
 <resources>
+    <string name="pair_scan_hint">Сканируйте QR-код в разделе «Другое» на компьютере.</string>
+    <string name="pair_scan">Сканировать QR</string>
+    <string name="pair_image">Загрузить изображение</string>
+    <string name="pair_manual">Подключить вручную</string>
+    <string name="pair_payload">Данные подключения</string>
+    <string name="pair_action">Сопрячь</string>
+    <string name="pair_forget">Забыть</string>
+    <string name="pair_microphone">Микрофон телефона</string>
+    <string name="pair_microphone_hint">Включите для передачи звука на компьютер.</string>
+    <string name="pair_invalid">Неверные данные подключения.</string>
+    <string name="pair_expired">Данные подключения истекли. Обновите их на компьютере.</string>
 
     <string name="app_name">RVC Fabric Mobile</string>
 

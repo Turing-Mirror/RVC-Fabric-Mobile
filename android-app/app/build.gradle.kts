@@ -12,8 +12,8 @@ android {
         applicationId = "com.turingmirror.rvcmobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "v3"
+        versionCode = 8
+        versionName = "v4"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
     }
@@ -51,6 +51,7 @@ android {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20260814")
     val composeBom = platform("androidx.compose:compose-bom:2024.09.03")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
@@ -65,6 +66,7 @@ dependencies {
     implementation("androidx.annotation:annotation:1.9.1")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     compileOnly("de.robv.android.xposed:api:82")
     implementation("dev.rikka.shizuku:api:13.1.5")

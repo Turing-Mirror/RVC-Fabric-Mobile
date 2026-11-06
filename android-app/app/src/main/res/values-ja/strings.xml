@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 日本語 -->
 <resources>
+    <string name="pair_scan_hint">パソコンの「その他」で QR コードをスキャンします。</string>
+    <string name="pair_scan">QR コードをスキャン</string>
+    <string name="pair_image">画像を読み込む</string>
+    <string name="pair_manual">手動ペアリング</string>
+    <string name="pair_payload">ペアリング情報</string>
+    <string name="pair_action">ペアリング</string>
+    <string name="pair_forget">解除</string>
+    <string name="pair_microphone">スマートフォンのマイク</string>
+    <string name="pair_microphone_hint">有効にするとマイク音声をパソコンに送信します。</string>
+    <string name="pair_invalid">ペアリング情報が無効です。</string>
+    <string name="pair_expired">ペアリング情報の期限が切れました。パソコンで更新してください。</string>
 
     <string name="app_name">RVC Fabric Mobile</string>
 

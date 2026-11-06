@@ -19,6 +19,7 @@ import kotlin.math.roundToInt
     val client = MobileSession.client
     val input by MobileSession.audio.inputLevel.collectAsState()
     val monitor by MobileSession.audio.monitoring.collectAsState()
+    val microphone by MobileSession.microphone.collectAsState()
     val catalog by client.catalog.collectAsState()
     val capabilities = catalog.optJSONArray("capabilities") ?: JSONArray()
     val pcControls = (0 until capabilities.length()).any { capabilities.optString(it) == "pc_monitor" }
@@ -49,9 +50,10 @@ import kotlin.math.roundToInt
         val level = if (input > 0f) ((20f * log10(input) + 60f) / 60f).coerceIn(0f, 1f) else 0f
         LinearProgressIndicator(progress = { level }, modifier = Modifier.fillMaxWidth().height(6.dp))
         Button({ client.command(if (running) "stop" else "start") }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            enabled = available && loaded) { Text(stringResource(if (running) R.string.action_stop else R.string.action_start)) }
+            enabled = available && loaded && (running || microphone)) { Text(stringResource(if (running) R.string.action_stop else R.string.action_start)) }
         Text(stringResource(R.string.latency_detail, stringResource(R.string.latency_title),
-            "%.1f".format(status.optDouble("proc_ms", 0.0)), "%.1f".format(status.optDouble("buffer_ms", 0.0))),
+            if (status.isNull("proc_ms")) "—" else "%.1f".format(status.optDouble("proc_ms")),
+            if (status.isNull("buffer_ms")) "—" else "%.1f".format(status.optDouble("buffer_ms"))),
             style = MaterialTheme.typography.bodyMedium)
         Text(stringResource(R.string.ui_latency_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

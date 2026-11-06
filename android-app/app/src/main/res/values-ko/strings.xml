@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 한국어 -->
 <resources>
+    <string name="pair_scan_hint">컴퓨터의 기타 페이지에서 QR 코드를 스캔하세요.</string>
+    <string name="pair_scan">QR 코드 스캔</string>
+    <string name="pair_image">이미지 가져오기</string>
+    <string name="pair_manual">수동 페어링</string>
+    <string name="pair_payload">페어링 정보</string>
+    <string name="pair_action">페어링</string>
+    <string name="pair_forget">페어링 해제</string>
+    <string name="pair_microphone">휴대폰 마이크</string>
+    <string name="pair_microphone_hint">켜면 마이크 음성을 컴퓨터로 보냅니다.</string>
+    <string name="pair_invalid">유효한 페어링 정보가 아닙니다.</string>
+    <string name="pair_expired">페어링 정보가 만료되었습니다. 컴퓨터에서 새로 고침하세요.</string>
 
     <string name="app_name">RVC Fabric Mobile</string>
 

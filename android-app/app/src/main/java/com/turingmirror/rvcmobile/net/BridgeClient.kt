@@ -21,6 +21,12 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
     val generation = MutableStateFlow(0L)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var timeout: Job? = null
+    private var heartbeat: Job? = null
+    var phoneStatus: () -> JSONObject = { JSONObject() }
+    fun supports(capability: String): Boolean {
+        val values = catalog.value.optJSONArray("capabilities") ?: return false
+        return (0 until values.length()).any { values.optString(it) == capability }
+    }
     private var requestSequence = 0L
     private var pendingRequest = ""
     private val http = OkHttpClient.Builder().pingInterval(10, TimeUnit.SECONDS)
@@ -48,6 +54,13 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
                             require(m.optInt("protocol") == 1 && m.optInt("sample_rate") == 48000 && m.optInt("frame_samples") == 960) { "protocol_mismatch" }
                             timeout?.cancel()
                             catalog.value = m; state.value = ConnState.CONNECTED
+                            heartbeat?.cancel()
+                            heartbeat = scope.launch {
+                                while (session == generation.value) {
+                                    if (supports("microphone_control")) command("phone_status", phoneStatus())
+                                    delay(1000)
+                                }
+                            }
                         }
                         "catalog" -> {
                             val updated = JSONObject(catalog.value.toString())
@@ -56,6 +69,7 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
                         }
                         "status" -> {
                             status.value = m
+                            if (m.optString("engine_error").isNotBlank()) error.value = "engine_failed"
                             state.value = if (m.optBoolean("running")) ConnState.RUNNING else ConnState.CONNECTED
                             acknowledge(m)
                         }
@@ -108,7 +122,7 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
             pendingRequest = id; pending.value = type
             watchTimeout(generation.value, id, 120_000)
         }
-        error.value = ""
+        if (type != "phone_status") error.value = ""
         if (ws?.send(data.put("type", type).put("request_id", id).toString()) != true) {
             fail("connection_failed")
         }
@@ -122,11 +136,11 @@ class BridgeClient(private val audio: (ShortArray) -> Unit) {
         socket.send(bytes.array().toByteString())
     }
     @Synchronized fun fail(message: String) {
-        timeout?.cancel(); ws?.cancel(); ws = null
+        timeout?.cancel(); heartbeat?.cancel(); ws?.cancel(); ws = null
         error.value = message; pending.value = ""; pendingRequest = ""; state.value = ConnState.ERROR
     }
     @Synchronized fun disconnect() {
-        generation.value++; timeout?.cancel()
+        generation.value++; timeout?.cancel(); heartbeat?.cancel()
         val old = ws; ws = null; old?.cancel()
         http.dispatcher.cancelAll()
         pending.value = ""; pendingRequest = ""; catalog.value = JSONObject(); status.value = JSONObject(); state.value = ConnState.IDLE
