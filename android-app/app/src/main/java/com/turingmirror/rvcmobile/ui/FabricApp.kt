@@ -30,6 +30,8 @@ import org.json.JSONObject
     val status by client.status.collectAsState()
     val error by client.error.collectAsState()
     val pending by client.pending.collectAsState()
+    val lan by client.isLan.collectAsState()
+    val writable by client.canWrite.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var favorites by remember { mutableStateOf(prefs.getStringSet("favorites", emptySet())!!.toSet()) }
     var recent by remember { mutableStateOf(prefs.getString("recent", "").orEmpty().split(',').filter { it.isNotEmpty() }) }
@@ -44,6 +46,7 @@ import org.json.JSONObject
     val voice = voices.find { it.optString("id") == voiceId }
     val settings = status.optJSONObject("settings") ?: JSONObject()
     val stateLabel = stringResource(when {
+        lan && connected && !writable -> R.string.lan_view_only
         pending == "select" || pending == "settings" -> R.string.ui_loading_voice
         pending.isNotEmpty() -> R.string.ui_updating
         job.state in setOf("queued", "running") -> R.string.mobile_job_running
@@ -90,6 +93,7 @@ import org.json.JSONObject
                 onDismiss = { client.error.value = "" })
             tabState.SaveableStateProvider(tab) { when (tab) {
                 0 -> {
+                    if (lan && connected) LanRouteBar(voice?.optString("name") ?: stringResource(R.string.ui_no_voice), state == ConnState.RUNNING, actions)
                     ConnectionSection(prefs, state, actions)
                     RealtimeScreen(connected, state == ConnState.RUNNING, pending, voice, settings, status, pageSize,
                         conversionBusy = status.optBoolean("converting") || job.state in setOf("queued", "running"),
@@ -98,7 +102,7 @@ import org.json.JSONObject
                             prefs.getBoolean("shizuku", false) -> R.string.mobile_shizuku
                             else -> R.string.ui_off
                         }),
-                        onVoice = { voicePicker = true }, onProfile = { profilePicker = true })
+                        onVoice = { voicePicker = true }, onProfile = { profilePicker = true }, onToggleEngine = actions::toggleEngine)
                 }
                 1 -> ConversionScreen(connected, voices, comparison, job, busy, file, recording, recordStarted,
                     settings.optInt("pitch"), onChooseVoices = { comparisonPicker = true }, onConnect = { tab = 0 }, actions = actions)
@@ -115,7 +119,7 @@ import org.json.JSONObject
         prefs.edit().putStringSet("favorites", favorites).apply()
     }
     val choices = voices.map { it.optString("id") to it.optString("name") }
-    if (voicePicker && connected) PagedPicker(stringResource(R.string.voice_title), choices, setOf(voiceId), pageSize,
+    if (voicePicker && connected && writable) PagedPicker(stringResource(R.string.voice_title), choices, setOf(voiceId), pageSize,
         onSelect = { client.command("select", JSONObject().put("voice", it)) },
         onDismiss = { voicePicker = false }, favorites = favorites, recent = recent, onFavorite = favoriteAction)
     if (comparisonPicker && connected) PagedPicker(stringResource(R.string.ui_choose_voices), choices, comparison.toSet(), pageSize,
@@ -125,7 +129,7 @@ import org.json.JSONObject
             else client.error.value = "comparison_limit"
         }, onDismiss = { comparisonPicker = false }, multi = true, favorites = favorites, recent = recent,
         onFavorite = favoriteAction, selectionLimit = MobileUiConfig.MAX_COMPARISON_VOICES)
-    if (profilePicker && voice != null) {
+    if (profilePicker && voice != null && writable) {
         val profiles = (voice.optJSONArray("profiles") ?: JSONArray()).objects()
         PagedPicker(stringResource(R.string.ui_profile), profiles.map {
             it.optString("id") to if (it.optString("id") == "__default__") stringResource(R.string.ui_default) else it.optString("name")
@@ -137,6 +141,11 @@ import org.json.JSONObject
 
 @Composable private fun ErrorNotice(error: String, disconnected: Boolean, onRetry: () -> Unit, onDismiss: () -> Unit) {
     val message = when {
+        error == "certificate_invalid" -> R.string.lan_certificate_error
+        error in setOf("control_required", "control_lost", "control_busy") -> R.string.lan_control_error
+        error == "revision_conflict" -> R.string.lan_revision_error
+        error == "engine_in_use" -> R.string.lan_engine_in_use
+        error == "input_switching" || error == "operation_pending" -> R.string.lan_operation_pending
         error == "pairing_invalid" -> R.string.pair_invalid
         error == "pairing_expired" -> R.string.pair_expired
         error == "microphone_not_ready" -> R.string.pair_microphone_hint

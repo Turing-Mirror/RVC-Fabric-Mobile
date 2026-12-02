@@ -144,4 +144,25 @@
     <string name="ui_error_bridge_busy">PC は別のスマートフォンに接続されています。先に切断してください。</string>
     <string name="ui_error_duration">音声が 10 分を超えています。短いファイルを選んでください。</string>
     <string name="ui_error_microphone">マイクを使用できません。権限を確認して再接続してください。</string>
+    <string name="lan_input">Input</string>
+    <string name="lan_outputs">Outputs</string>
+    <string name="lan_view_only">View only</string>
+    <string name="lan_controlling">In control</string>
+    <string name="lan_release">Release</string>
+    <string name="lan_acquire">Request control</string>
+    <string name="lan_takeover">Take over</string>
+    <string name="lan_phone_microphone">This phone’s microphone</string>
+    <string name="lan_other_phone">Another phone’s microphone</string>
+    <string name="lan_computer_microphone">Current computer microphone</string>
+    <string name="lan_computer_output">Computer output</string>
+    <string name="lan_phone_headphones">This phone’s headphones</string>
+    <string name="lan_output_count">%1$d enabled</string>
+    <string name="lan_gain">Gain: %1$d%%</string>
+    <string name="lan_injection_authorize">Authorize Root or Shizuku in Settings.</string>
+    <string name="lan_microphone_stopped">Phone microphone stopped after disconnecting. Start it again to continue.</string>
+    <string name="lan_certificate_error">Unable to verify this computer. Pair again from its screen.</string>
+    <string name="lan_control_error">Control is unavailable. Request control or take over.</string>
+    <string name="lan_revision_error">Settings changed. Review the latest state and try again.</string>
+    <string name="lan_engine_in_use">The engine is in use. Stop it before converting files.</string>
+    <string name="lan_operation_pending">An operation is in progress. Wait for it to finish.</string>
 </resources>

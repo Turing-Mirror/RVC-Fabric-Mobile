@@ -51,6 +51,7 @@ class MobileWorkState(private val saved: SavedStateHandle) : ViewModel() {
                 if (recording.value && !MobileSession.audio.recording) {
                     recording.value = false
                     runCatching { MobileSession.audio.endRecording() }.onSuccess { upload(it, saved.get<String>("record_name").orEmpty()) }
+                    MobileSession.recordingFinished()
                 }
                 delay(500)
             }
@@ -110,6 +111,7 @@ class MobileWorkState(private val saved: SavedStateHandle) : ViewModel() {
         } else {
             val file = MobileSession.audio.endRecording()
             recording.value = false; upload(file, name)
+            MobileSession.recordingFinished()
         }
     }
     fun convert(voices: List<String>, pitch: Int) {

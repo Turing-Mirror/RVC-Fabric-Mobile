@@ -78,6 +78,9 @@ import kotlin.math.roundToInt
 @Composable fun ClipsScreen(connected: Boolean, clips: List<JSONObject>, tracks: List<JSONObject>, pageSize: Int, onConnect: () -> Unit) {
     if (!connected) { ConnectRequired(onConnect); return }
     val client = MobileSession.client
+    val writable by client.canWrite.collectAsState()
+    val pending by client.pending.collectAsState()
+    val enabled = writable && pending.isEmpty()
     var query by rememberSaveable { mutableStateOf("") }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var trackPage by rememberSaveable { mutableIntStateOf(0) }
@@ -91,7 +94,7 @@ import kotlin.math.roundToInt
         slice.items.forEach { clip ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(clip.optString("name"), Modifier.weight(1f).padding(vertical = 14.dp))
-                TextButton({ client.command("play", JSONObject().put("id", clip.optString("id"))) }) { Text(stringResource(R.string.ui_play)) }
+                TextButton({ client.command("play", JSONObject().put("id", clip.optString("id"))) }, enabled = enabled) { Text(stringResource(R.string.ui_play)) }
             }
             HorizontalDivider()
         }
@@ -103,23 +106,23 @@ import kotlin.math.roundToInt
             val id = track.optString("id")
             Text(clips.find { it.optString("id") == id }?.optString("name") ?: stringResource(R.string.mobile_clips), style = MaterialTheme.typography.titleSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton({ client.command("clip", JSONObject().put("id", id).put("action", "pause").put("value", !track.optBoolean("paused"))) }) {
+                TextButton({ client.command("clip", JSONObject().put("id", id).put("action", "pause").put("value", !track.optBoolean("paused"))) }, enabled = enabled) {
                     Text(stringResource(if (track.optBoolean("paused")) R.string.ui_resume else R.string.mobile_pause))
                 }
-                TextButton({ client.command("clip", JSONObject().put("id", id).put("action", "stop")) }) { Text(stringResource(R.string.mobile_stop)) }
+                TextButton({ client.command("clip", JSONObject().put("id", id).put("action", "stop")) }, enabled = enabled) { Text(stringResource(R.string.mobile_stop)) }
             }
-            ToggleRow(stringResource(R.string.mobile_loop), track.optBoolean("loop")) {
+            ToggleRow(stringResource(R.string.mobile_loop), track.optBoolean("loop"), enabled) {
                 client.command("clip", JSONObject().put("id", id).put("action", "loop").put("value", it))
             }
             var gain by remember(id) { mutableFloatStateOf(track.optDouble("gain", 1.0).toFloat()) }
             LaunchedEffect(track.optDouble("gain")) { gain = track.optDouble("gain", 1.0).toFloat() }
-            Slider(gain, { gain = it }, valueRange = 0f..2f, onValueChangeFinished = {
+            Slider(gain, { gain = it }, valueRange = 0f..2f, enabled = enabled, onValueChangeFinished = {
                 client.command("clip", JSONObject().put("id", id).put("action", "gain").put("value", gain))
             })
             HorizontalDivider()
         }
         if (active.pages > 1) PageControls(active.index, active.pages, active.total) { trackPage = it }
-        if (tracks.isNotEmpty()) OutlinedButton({ client.command("clip", JSONObject().put("action", "stop_all")) }) { Text(stringResource(R.string.mobile_stop_all)) }
+        if (tracks.isNotEmpty()) OutlinedButton({ client.command("clip", JSONObject().put("action", "stop_all")) }, enabled = enabled) { Text(stringResource(R.string.mobile_stop_all)) }
     }
 }
 

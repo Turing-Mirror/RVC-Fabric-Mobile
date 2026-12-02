@@ -24,6 +24,8 @@ data class AccessCheck(val checked: Boolean = false, val root: Boolean = false, 
                        val shizuku: Boolean = false, val shizukuGranted: Boolean = false)
 
 interface MobileActions {
+    fun toggleEngine()
+    fun setRoute(route: com.turingmirror.rvcmobile.net.LanRoute, revision: Long)
     fun connect(host: String, token: String)
     fun disconnect()
     fun scanPairing()

@@ -20,6 +20,9 @@ import com.turingmirror.rvcmobile.service.VcForegroundService
 import com.turingmirror.rvcmobile.net.ConnState
 import com.turingmirror.rvcmobile.net.PairingInvitation
 import com.turingmirror.rvcmobile.net.PairingStore
+import com.turingmirror.rvcmobile.net.LanRoute
+import com.turingmirror.rvcmobile.net.RouteInput
+import com.turingmirror.rvcmobile.net.connectionError
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.google.zxing.*
@@ -40,7 +43,7 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("mobile", 0) }
     private val pairing by lazy { PairingStore(prefs) }
     private var pairingInProgress = false
-    private var microphoneOnly = false
+    private var afterMicrophonePermission: (() -> Unit)? = null
     private var player: MediaPlayer? = null
     private var pendingSave: File? = null
     private var installedApps by mutableStateOf(emptyList<TargetApp>())
@@ -54,7 +57,9 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(localized)
     }
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) { if (microphoneOnly) enableMicrophone() else connect() }
+        val action = afterMicrophonePermission
+        afterMicrophonePermission = null
+        if (granted) action?.invoke()
         else client.error.value = "microphone_permission"
     }
     private val scanLauncher = registerForActivityResult(ScanContract()) { result ->
@@ -94,7 +99,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        MobileSession.preferences = prefs
+        MobileSession.initialize(applicationContext)
         loadApps()
         pendingSave = savedInstanceState?.getString("pending_save")?.let { File(it) }
         scope.launch { client.state.collect { if (it == ConnState.RUNNING) actions.stopPlayback() } }
@@ -127,7 +132,7 @@ class MainActivity : ComponentActivity() {
                     prefs.edit().putString("host", computer.endpoint).putString("token", computer.token).apply()
                     connect()
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { client.error.value = e.message ?: "pairing_failed" }
+                catch (e: Exception) { client.error.value = if (connectionError(e) == "certificate_invalid") "certificate_invalid" else e.message ?: "pairing_failed" }
                 finally { pairingInProgress = false }
             }
         }
@@ -140,13 +145,29 @@ class MainActivity : ComponentActivity() {
         }
         override fun microphone(enabled: Boolean) {
             if (enabled) enableMicrophone()
-            else { client.command("stop"); stopService(Intent(this@MainActivity, VcForegroundService::class.java)) }
+            else { client.command("stop"); MobileSession.legacyMicrophone(false) }
+        }
+        override fun toggleEngine() {
+            if (!client.canWrite.value) { client.error.value = "control_required"; return }
+            val needsMicrophone = client.isLan.value && client.state.value != ConnState.RUNNING &&
+                client.route().input == RouteInput("mobile", client.deviceId)
+            val action = { runAudioAction { MobileSession.toggleEngine() } }
+            if (needsMicrophone) withMicrophone(action) else action()
+        }
+        override fun setRoute(route: LanRoute, revision: Long) {
+            if (!client.canWrite.value) { client.error.value = "control_required"; return }
+            val action = { runAudioAction { MobileSession.setRoute(route, revision) } }
+            if (route.input == RouteInput("mobile", client.deviceId)) withMicrophone(action) else action()
         }
         override fun chooseFile() { pickFile.launch(arrayOf("audio/*")) }
         override fun record() {
             stopPlayback()
-            runCatching { workState.record(getString(R.string.mobile_record) + ".wav") }
-                .onFailure { client.error.value = it.message ?: "operation_failed" }
+            val action = { runAudioAction {
+                if (!workState.recording.value) MobileSession.prepareRecording()
+                try { workState.record(getString(R.string.mobile_record) + ".wav") }
+                finally { if (!workState.recording.value) MobileSession.recordingFinished() }
+            } }
+            if (workState.recording.value) action() else withMicrophone(action)
         }
         override fun convert(voices: List<String>, pitch: Int) { workState.convert(voices, pitch) }
         override fun cancelConversion() { workState.cancel() }
@@ -160,36 +181,42 @@ class MainActivity : ComponentActivity() {
     private fun connect() {
         val host = prefs.getString("host", "").orEmpty()
         val token = prefs.getString("token", "").orEmpty()
-        if (pairing.computers().any { it.endpoint == host && it.token == token }) {
+        val computer = pairing.computers().find { it.endpoint == host && it.token == token }
+        val connectAction = {
             scope.launch {
                 actions.disconnect()
                 try {
                     withTimeout(5000) { while (MobileSession.owner != null) delay(25) }
-                    client.connect(host, token)
+                    if (computer != null) client.connect(computer, pairing.deviceId()) else {
+                        client.connect(host, token)
+                        withTimeout(15_000) { client.state.first { it == ConnState.CONNECTED || it == ConnState.ERROR } }
+                        if (client.state.value == ConnState.CONNECTED) MobileSession.legacyMicrophone(true)
+                    }
                 } catch (e: CancellationException) { if (e is TimeoutCancellationException) client.fail("connection_failed") else throw e }
                 catch (e: Exception) { client.fail(e.message ?: "connection_failed") }
             }
-            return
+            Unit
         }
-        microphoneOnly = false
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            microphonePermission.launch(Manifest.permission.RECORD_AUDIO); return
-        }
-        client.disconnect(); client.error.value = ""
-        runCatching {
-            com.turingmirror.rvcmobile.net.bridgeAddress(prefs.getString("host", "").orEmpty())
-            ContextCompat.startForegroundService(this, Intent(this, VcForegroundService::class.java)
-                .putExtra("host", prefs.getString("host", "")).putExtra("token", prefs.getString("token", "")))
-        }.onFailure { client.fail(it.message ?: "connection_failed") }
+        if (computer == null) withMicrophone(connectAction) else connectAction()
     }
     private fun enableMicrophone() {
-        microphoneOnly = true
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            microphonePermission.launch(Manifest.permission.RECORD_AUDIO); return
-        }
         if (client.state.value !in setOf(ConnState.CONNECTED, ConnState.RUNNING)) return
-        runCatching { ContextCompat.startForegroundService(this, Intent(this, VcForegroundService::class.java).putExtra("keep_connection", true)) }
-            .onFailure { client.error.value = "microphone_failed" }
+        withMicrophone { MobileSession.legacyMicrophone(true) }
+    }
+    private fun withMicrophone(action: () -> Unit) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            val epoch = client.generation.value
+            afterMicrophonePermission = { if (client.generation.value == epoch) action() }
+            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+        } else action()
+    }
+    private fun runAudioAction(action: suspend () -> Unit) {
+        scope.launch {
+            client.error.value = ""
+            try { action() }
+            catch (e: CancellationException) { if (e is TimeoutCancellationException) client.error.value = "connection_timeout" else throw e }
+            catch (e: Exception) { client.error.value = e.message ?: "operation_failed" }
+        }
     }
     private fun loadApps() = scope.launch {
         installedApps = withContext(Dispatchers.IO) {
@@ -212,12 +239,14 @@ class MainActivity : ComponentActivity() {
                     AccessCheck(true, "uid=0" in result, "LSPOSED_FOUND" in result, available,
                         available && runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false))
                 }
+                MobileSession.access(access.root && access.framework, access.shizukuGranted)
             } finally { checking = false }
         }
     }
     private fun fileAction(name: String, action: String) = scope.launch {
         try {
-        if (action == "play" && client.state.value in setOf(ConnState.CONNECTED, ConnState.RUNNING)) {
+        if (action == "play" && client.state.value == ConnState.RUNNING) {
+            check(client.canWrite.value) { "control_required" }
             client.command("stop")
             withTimeout(5000) { client.pending.first { it.isEmpty() } }
             check(client.state.value == ConnState.CONNECTED) { "connection_failed" }

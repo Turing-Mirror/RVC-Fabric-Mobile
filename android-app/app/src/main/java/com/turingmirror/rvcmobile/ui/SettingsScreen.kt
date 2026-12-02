@@ -6,7 +6,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.turingmirror.rvcmobile.R
@@ -15,7 +14,6 @@ import com.turingmirror.rvcmobile.vm.ModuleProvider
 
 @Composable fun SettingsScreen(prefs: SharedPreferences, apps: List<TargetApp>, access: AccessCheck, checking: Boolean,
     pageSize: Int, onPageSize: (Int) -> Unit, languageEnabled: Boolean, actions: MobileActions) {
-    val context = LocalContext.current
     var root by remember { mutableStateOf(prefs.getBoolean("inject", false)) }
     var shizuku by remember { mutableStateOf(prefs.getBoolean("shizuku", false)) }
     var targets by remember { mutableStateOf(prefs.getString("targets", ModuleProvider.DEFAULT_TARGETS).orEmpty().split(',').filter { it.isNotBlank() }.toSet()) }
@@ -26,7 +24,7 @@ import com.turingmirror.rvcmobile.vm.ModuleProvider
     fun route(newRoot: Boolean, newShizuku: Boolean) {
         root = newRoot; shizuku = newShizuku
         prefs.edit().putBoolean("inject", root).putBoolean("shizuku", shizuku).apply()
-        if (MobileSession.active) MobileSession.useShizuku(context.applicationContext, shizuku)
+        MobileSession.injectionSettingsChanged()
     }
     fun storeTargets(value: Set<String>) {
         targets = value; manual = value.joinToString(",")

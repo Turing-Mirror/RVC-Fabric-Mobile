@@ -15,21 +15,24 @@ import kotlin.math.log10
 import kotlin.math.roundToInt
 
 @Composable fun RealtimeScreen(connected: Boolean, running: Boolean, pending: String, voice: JSONObject?,
-    settings: JSONObject, status: JSONObject, pageSize: Int, conversionBusy: Boolean, appInput: String, onVoice: () -> Unit, onProfile: () -> Unit) {
+    settings: JSONObject, status: JSONObject, pageSize: Int, conversionBusy: Boolean, appInput: String, onVoice: () -> Unit, onProfile: () -> Unit, onToggleEngine: () -> Unit) {
     val client = MobileSession.client
     val input by MobileSession.audio.inputLevel.collectAsState()
     val monitor by MobileSession.audio.monitoring.collectAsState()
     val microphone by MobileSession.microphone.collectAsState()
     val catalog by client.catalog.collectAsState()
+    val lan by client.isLan.collectAsState()
+    val writable by client.canWrite.collectAsState()
+    val preparing by MobileSession.preparing.collectAsState()
     val capabilities = catalog.optJSONArray("capabilities") ?: JSONArray()
-    val pcControls = (0 until capabilities.length()).any { capabilities.optString(it) == "pc_monitor" }
+    val pcControls = lan || (0 until capabilities.length()).any { capabilities.optString(it) == "pc_monitor" }
     var pitch by remember { mutableFloatStateOf(0f) }
     var gain by remember { mutableFloatStateOf(0f) }
     var devicePicker by rememberSaveable { mutableStateOf(false) }
     var device by rememberSaveable { mutableStateOf("") }
     val pc = status.optJSONObject("pc_monitor") ?: JSONObject()
     val pcEnabled = pc.optBoolean("enabled")
-    val available = connected && pending.isEmpty() && !conversionBusy
+    val available = connected && writable && pending.isEmpty() && !conversionBusy && !preparing
     val loaded = voice != null
     LaunchedEffect(settings.toString()) {
         pitch = settings.optDouble("pitch", 0.0).toFloat()
@@ -49,8 +52,8 @@ import kotlin.math.roundToInt
         Text(stringResource(R.string.ui_input_level), style = MaterialTheme.typography.labelLarge)
         val level = if (input > 0f) ((20f * log10(input) + 60f) / 60f).coerceIn(0f, 1f) else 0f
         LinearProgressIndicator(progress = { level }, modifier = Modifier.fillMaxWidth().height(6.dp))
-        Button({ client.command(if (running) "stop" else "start") }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            enabled = available && loaded && (running || microphone)) { Text(stringResource(if (running) R.string.action_stop else R.string.action_start)) }
+        Button(onToggleEngine, Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            enabled = available && (running || loaded) && (lan || running || microphone)) { Text(stringResource(if (running) R.string.action_stop else R.string.action_start)) }
         Text(stringResource(R.string.latency_detail, stringResource(R.string.latency_title),
             if (status.isNull("proc_ms")) "—" else "%.1f".format(status.optDouble("proc_ms")),
             if (status.isNull("buffer_ms")) "—" else "%.1f".format(status.optDouble("buffer_ms"))),
@@ -69,7 +72,7 @@ import kotlin.math.roundToInt
             client.command("settings", JSONObject().put("patch", JSONObject().put("I_noise_reduce", it)))
         }
     }
-    Section(stringResource(R.string.ui_audio_route)) {
+    if (!lan) Section(stringResource(R.string.ui_audio_route)) {
         Text(stringResource(R.string.ui_route_source), style = MaterialTheme.typography.bodyMedium)
         if (connected && !pcControls) Text(stringResource(R.string.ui_upgrade_bridge), style = MaterialTheme.typography.bodySmall)
         Text(stringResource(R.string.ui_app_input) + ": " + appInput, style = MaterialTheme.typography.bodyMedium)
@@ -80,8 +83,7 @@ import kotlin.math.roundToInt
         HorizontalDivider()
         ToggleRow(stringResource(R.string.mobile_monitor), monitor, connected,
             detail = stringResource(R.string.ui_monitor_help)) {
-            if (!MobileSession.audio.setMonitoring(it)) client.error.value = "monitor_headphones_required"
-            else if (client.error.value == "monitor_headphones_required") client.error.value = ""
+            MobileSession.legacyMonitoring(it)
         }
     }
     if (devicePicker) {

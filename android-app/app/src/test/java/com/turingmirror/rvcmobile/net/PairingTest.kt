@@ -8,6 +8,17 @@ import com.google.zxing.*
 import com.google.zxing.common.HybridBinarizer
 
 class PairingTest {
+    @Test fun v2RequiresHttpsTlsAndCanonicalCaSpkiFingerprint() {
+        val fingerprint = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() })
+        fun v2() = invitation().put("version", 2).put("tls", true).put("endpoint", "https://192.168.1.2:8787").put("fingerprint", fingerprint)
+        val parsed = PairingInvitation.parse(v2().toString(), 1000)
+        assertEquals(2, parsed.version); assertEquals(fingerprint, parsed.fingerprint)
+        listOf(v2().put("tls", false), v2().put("endpoint", "http://192.168.1.2:8787"),
+            v2().put("fingerprint", "00".repeat(32)), v2().put("fingerprint", fingerprint.trimEnd('='))).forEach {
+            assertThrows(IllegalArgumentException::class.java) { PairingInvitation.parse(it.toString(), 1000) }
+        }
+        assertEquals(1, PairingInvitation.parse(invitation().toString(), 1000).version)
+    }
     private fun invitation() = JSONObject().put("kind", "rvc-fabric-pairing").put("version", 1)
         .put("endpoint", "http://192.168.1.2:8787").put("instance", "a".repeat(64))
         .put("ticket", "b".repeat(64)).put("expires_at", 2000).put("name", "电脑")

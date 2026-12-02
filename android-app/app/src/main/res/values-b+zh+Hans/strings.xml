@@ -144,4 +144,25 @@
     <string name="ui_error_bridge_busy">电脑已连接其他手机，请先断开该连接。</string>
     <string name="ui_error_duration">音频超过 10 分钟，请选择较短的文件。</string>
     <string name="ui_error_microphone">麦克风不可用，请检查权限并重新连接。</string>
+    <string name="lan_input">输入来源</string>
+    <string name="lan_outputs">声音去向</string>
+    <string name="lan_view_only">仅查看</string>
+    <string name="lan_controlling">正在控制</string>
+    <string name="lan_release">释放控制</string>
+    <string name="lan_acquire">申请控制</string>
+    <string name="lan_takeover">接管</string>
+    <string name="lan_phone_microphone">这台手机的麦克风</string>
+    <string name="lan_other_phone">其他手机的麦克风</string>
+    <string name="lan_computer_microphone">电脑当前麦克风</string>
+    <string name="lan_computer_output">电脑输出</string>
+    <string name="lan_phone_headphones">这台手机的耳机</string>
+    <string name="lan_output_count">已启用 %1$d 项</string>
+    <string name="lan_gain">增益：%1$d%%</string>
+    <string name="lan_injection_authorize">请在设置中授权 Root 或 Shizuku。</string>
+    <string name="lan_microphone_stopped">手机麦克风已因断线停止。请重新开始。</string>
+    <string name="lan_certificate_error">无法验证这台电脑。请通过电脑界面重新配对。</string>
+    <string name="lan_control_error">当前没有控制权。请申请控制或接管。</string>
+    <string name="lan_revision_error">设置已变更。请确认最新状态后重试。</string>
+    <string name="lan_engine_in_use">引擎正在使用。请停止后再转换文件。</string>
+    <string name="lan_operation_pending">操作正在进行。请等待完成。</string>
 </resources>

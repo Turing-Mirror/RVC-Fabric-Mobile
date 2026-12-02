@@ -9,7 +9,7 @@ import android.os.IBinder
 import rikka.shizuku.Shizuku
 
 /** Optional shell backend. Independent of the LSPosed root backend. */
-class ShizukuVirtualMic(context: Context, private val onError: (String) -> Unit) {
+class ShizukuVirtualMic(context: Context, private val onError: (String) -> Unit, private val onReady: (Boolean) -> Unit = {}) {
     private val ctx = context.applicationContext
     @Volatile private var shell: IShellAudio? = null
     @Volatile private var active = false
@@ -28,10 +28,10 @@ class ShizukuVirtualMic(context: Context, private val onError: (String) -> Unit)
                 val error = runCatching { remote?.startAudio(intArrayOf(5, 6, 7)) ?: "shizuku_disconnected" }
                     .getOrElse { it.message ?: "shizuku_disconnected" }
                 if (!active) { runCatching { remote?.stopAudio() }; return@Thread }
-                if (error.isNotEmpty()) onError("shizuku: $error") else shell = remote
+                if (error.isNotEmpty()) onError("shizuku: $error") else { shell = remote; onReady(true) }
             }, "shizuku-start").start()
         }
-        override fun onServiceDisconnected(name: ComponentName?) { shell = null; bound = false; if (active) onError("shizuku_disconnected") }
+        override fun onServiceDisconnected(name: ComponentName?) { shell = null; bound = false; if (active) { onReady(false); onError("shizuku_disconnected") } }
     }
     fun isShizukuAvailable() = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
     fun start() {
@@ -52,7 +52,7 @@ class ShizukuVirtualMic(context: Context, private val onError: (String) -> Unit)
         val remote = shell ?: return
         val bytes = java.nio.ByteBuffer.allocate(pcm.size*2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         bytes.asShortBuffer().put(pcm)
-        runCatching { remote.offer(bytes.array()) }.onFailure { shell = null; if (active) onError("shizuku_disconnected") }
+        runCatching { remote.offer(bytes.array()) }.onFailure { shell = null; if (active) { onReady(false); onError("shizuku_disconnected") } }
     }
     fun stop() {
         active = false
